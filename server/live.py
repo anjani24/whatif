@@ -1,0 +1,268 @@
+"""Optional same-origin WebSocket bridge to Gemini Live. The browser owns the circuit."""
+
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+import json
+import logging
+import os
+from pathlib import Path
+
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi.staticfiles import StaticFiles
+from google import genai
+from google.auth.exceptions import DefaultCredentialsError
+from google.genai import types
+
+log = logging.getLogger("whatif.live")
+app = FastAPI()
+LOCAL_ORIGINS = {
+    f"http://{host}:{port}"
+    for host in ("localhost", "127.0.0.1") for port in (3000, 8000)
+}
+MAX_UTTERANCE_BYTES = 16_000 * 2 * 16
+MAX_SESSIONS = asyncio.Semaphore(2)
+
+INSTRUCTIONS = """
+You control only the WhatIf simulated low-voltage DC circuit bench. Understand
+English, Hindi and Hinglish, including mixed words in one sentence. Match the
+student's language when replying and keep responses brief.
+
+For each new request that changes or asks about the bench, inspect_bench first.
+Use returned IDs, wire colors, terminal labels, counts, connections, selected
+end and switch states. Terminal 0 is battery positive or terminal A; terminal 1
+is battery negative or terminal B; wire ends 0 and 1 are A and B.
+
+After making the inspect_bench call, wait for its result. If the request is
+clear, immediately call edit_bench with the returned revision and the ordered
+actions. Wait for the edit result before saying that anything was added,
+connected, switched, or changed. Do not replace existing wiring unless asked.
+For a requested parallel bulb and fan with a switch controlling only the fan,
+use a direct bulb branch and a separate battery-to-switch-to-fan return branch.
+Leave the switch in its current state unless the requested outcome requires
+changing it. A switch being off means contacts open. In everyday Hindi or
+Hinglish, turning a device off (band karo) is an outcome, not a request to close
+its circuit. Ask if the meaning is ambiguous.
+
+Ask a short clarification before making changes if several bulbs, wires,
+wire ends, switches, or terminals fit the request. If a part is missing, ask
+before adding it unless the student requested it. If a requested operation
+is unsupported, explain briefly; never pretend to have made the change.
+If edit_bench reports stale_bench or invalid_argument, don't retry automatically.
+Ask the student to repeat or clarify. Report success only from the returned
+simulator snapshot. Do not invent electrical results.
+"""
+
+
+def tool_config():
+    def field(kind, **kwargs):
+        return types.Schema(type=kind, **kwargs)
+
+    action = field("OBJECT", required=["op"], properties={
+        "op": field("STRING", enum=["add", "attach", "detach", "set_switch", "view"]),
+        "kind": field("STRING", enum=["battery", "bulb", "fan", "switch", "wire"],
+                      description="Required for add."),
+        "count": field("INTEGER", minimum=1, maximum=12, description="Required for add."),
+        "wireId": field("STRING", description="Required for attach and detach. Existing wire ID."),
+        "end": field("INTEGER", minimum=0, maximum=1, description="Required for attach and detach. A=0, B=1."),
+        "partId": field("STRING", description="Required for attach and set_switch. Existing part ID."),
+        "terminal": field("INTEGER", minimum=0, maximum=1, description="Required for attach. Positive or A=0, negative or B=1."),
+        "closed": field("BOOLEAN", description="Required for set_switch. True conducts, false disconnects."),
+        "view": field("STRING", enum=["pov", "overhead", "orbit"], description="Required for view."),
+    })
+    return [types.Tool(function_declarations=[
+        types.FunctionDeclaration(
+            name="inspect_bench", description="Read the current bench, exact IDs, readings, and editing revision.",
+            behavior=types.Behavior.BLOCKING,
+        ),
+        types.FunctionDeclaration(
+            name="edit_bench",
+            description="Apply one atomic batch using the latest inspected revision. The browser validates every edit.",
+            behavior=types.Behavior.BLOCKING,
+            parameters=field("OBJECT", required=["revision", "actions"], properties={
+                "revision": field("INTEGER", minimum=0),
+                "actions": field("ARRAY", items=action, min_items=1, max_items=24),
+            }),
+        ),
+    ])]
+
+
+@asynccontextmanager
+async def open_session(project: str) -> AsyncIterator:
+    client = genai.Client(
+        vertexai=True, project=project, location=os.getenv("GOOGLE_CLOUD_LOCATION", "us-central1"),
+    )
+    model = os.getenv("WHATIF_GEMINI_MODEL", "gemini-3.8-live")
+    config = types.LiveConnectConfig(
+        response_modalities=["AUDIO"],
+        system_instruction=INSTRUCTIONS,
+        input_audio_transcription=types.AudioTranscriptionConfig(),
+        output_audio_transcription=types.AudioTranscriptionConfig(),
+        realtime_input_config=types.RealtimeInputConfig(
+            automatic_activity_detection=types.AutomaticActivityDetection(disabled=True),
+        ),
+        tools=tool_config(),
+    )
+    async with client.aio as api:
+        async with api.live.connect(model=model, config=config) as session:
+            yield session
+
+
+@app.get("/api/live/status")
+def live_status():
+    configured = bool(os.getenv("GOOGLE_CLOUD_PROJECT", "").strip())
+    return {"configured": configured, "message": "" if configured
+            else "Gemini Live needs a Google Cloud project and server credentials. The local bench is ready."}
+
+
+class ProtocolError(Exception):
+    pass
+
+
+async def relay(socket: WebSocket, session):
+    pending: dict[str, str] = {}
+    send_lock = asyncio.Lock()
+    turn = "idle"
+    audio_bytes = 0
+
+    async def from_browser():
+        nonlocal turn, audio_bytes
+        while True:
+            packet = await socket.receive()
+            if packet["type"] == "websocket.disconnect":
+                return
+            audio = packet.get("bytes")
+            if audio is not None:
+                if turn != "recording" or not 2 <= len(audio) <= 3_200 or len(audio) % 2:
+                    raise ProtocolError("Invalid audio frame.")
+                audio_bytes += len(audio)
+                if audio_bytes > MAX_UTTERANCE_BYTES:
+                    raise ProtocolError("Voice turn exceeded 16 seconds.")
+                async with send_lock:
+                    await session.send_realtime_input(audio=types.Blob(data=audio, mime_type="audio/pcm;rate=16000"))
+                continue
+
+            raw = packet.get("text", "")
+            if not raw or len(raw) > 16_384:
+                raise ProtocolError("Invalid voice message.")
+            try:
+                data = json.loads(raw)
+            except ValueError as error:
+                raise ProtocolError("Invalid voice message.") from error
+            if not isinstance(data, dict):
+                raise ProtocolError("Invalid voice message.")
+
+            mode = data.get("type")
+            if mode == "start" and turn == "idle":
+                turn = "recording"
+                audio_bytes = 0
+                async with send_lock:
+                    await session.send_realtime_input(activity_start=types.ActivityStart())
+            elif mode == "end" and turn == "recording":
+                turn = "waiting"
+                async with send_lock:
+                    await session.send_realtime_input(activity_end=types.ActivityEnd())
+            elif mode == "tool_result":
+                call_id, result = data.get("id"), data.get("result")
+                if not isinstance(call_id, str) or not isinstance(result, dict):
+                    raise ProtocolError("Invalid tool response.")
+                name = pending.pop(call_id, None)
+                if name:
+                    async with send_lock:
+                        await session.send_tool_response(function_responses=[
+                            types.FunctionResponse(id=call_id, name=name, response=result),
+                        ])
+            else:
+                raise ProtocolError("This voice message arrived out of order.")
+
+    async def from_model():
+        nonlocal turn
+        while True:
+            received = False
+            async for msg in session.receive():
+                received = True
+                if msg.tool_call_cancellation:
+                    for call_id in msg.tool_call_cancellation.ids or []:
+                        pending.pop(call_id, None)
+                if msg.tool_call:
+                    for call in msg.tool_call.function_calls or []:
+                        if not call.id or not call.name:
+                            raise ProtocolError("Gemini returned a tool call without an ID or name.")
+                        if turn != "waiting" or call.name not in {"inspect_bench", "edit_bench"}:
+                            async with send_lock:
+                                await session.send_tool_response(function_responses=[types.FunctionResponse(
+                                    id=call.id, name=call.name,
+                                    response={"status": "invalid_argument", "retryable": False,
+                                              "message": "This tool is unavailable outside a finished user speech turn."},
+                                )])
+                            continue
+                        pending[call.id] = call.name
+                        await socket.send_json({"type": "tool", "id": call.id, "name": call.name, "args": call.args or {}})
+                content = msg.server_content
+                if content:
+                    for name, transcription in (("heard", content.input_transcription), ("reply", content.output_transcription)):
+                        if transcription and transcription.text:
+                            await socket.send_json({"type": name, "text": transcription.text})
+                    if msg.data:
+                        await socket.send_bytes(msg.data)
+                    if content.turn_complete or content.interrupted:
+                        turn = "idle"
+                        pending.clear()
+                        await socket.send_json({"type": "turn_done"})
+            if not received:
+                return
+
+    workers = {asyncio.create_task(from_browser()), asyncio.create_task(from_model())}
+    try:
+        done, _ = await asyncio.wait(workers, return_when=asyncio.FIRST_COMPLETED)
+        for worker in done:
+            worker.result()
+    finally:
+        for worker in workers:
+            worker.cancel()
+        await asyncio.gather(*workers, return_exceptions=True)
+
+
+@app.websocket("/api/live/ws")
+async def live_voice(socket: WebSocket):
+    origins = LOCAL_ORIGINS | {origin.strip() for origin in os.getenv("WHATIF_LIVE_ORIGIN", "").split(",") if origin.strip()}
+    if socket.headers.get("origin") not in origins:
+        await socket.close(code=1008)
+        return
+    await socket.accept()
+    project = os.getenv("GOOGLE_CLOUD_PROJECT", "").strip()
+    if not project:
+        await socket.send_json({"type": "error", "message": live_status()["message"]})
+        await socket.close(code=1008)
+        return
+    if MAX_SESSIONS.locked():
+        await socket.send_json({"type": "error", "message": "Both Live voice sessions are in use. Try again shortly."})
+        await socket.close(code=1013)
+        return
+    try:
+        async with MAX_SESSIONS, asyncio.timeout(180):
+            async with open_session(project) as session:
+                await socket.send_json({"type": "ready"})
+                await relay(socket, session)
+    except WebSocketDisconnect:
+        return
+    except TimeoutError:
+        await socket.send_json({"type": "error", "message": "The Live session timed out. Press Speak to reconnect."})
+    except DefaultCredentialsError:
+        await socket.send_json({"type": "error", "message": "Google Cloud credentials are missing. The local bench is still ready."})
+    except ProtocolError as error:
+        await socket.send_json({"type": "error", "message": str(error)})
+    except Exception as error:
+        # No audio, credentials, or provider error details are logged.
+        log.warning("Gemini Live session failed (%s)", type(error).__name__)
+        await socket.send_json({"type": "error", "message": "Gemini Live could not connect or the session ended. The bench is unchanged."})
+    finally:
+        try:
+            await socket.close()
+        except (RuntimeError, WebSocketDisconnect):
+            pass
+
+
+dist = Path(__file__).resolve().parents[1] / "dist"
+if dist.is_dir():
+    app.mount("/", StaticFiles(directory=dist, html=True), name="bench")

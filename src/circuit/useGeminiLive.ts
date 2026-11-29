@@ -1,0 +1,238 @@
+import { useEffect, useRef, useState } from 'react';
+import workletUrl from './pcm-worklet.js?url&no-inline';
+
+type Phase = 'idle' | 'connecting' | 'listening' | 'thinking';
+type LiveStatus = { phase: Phase; heard: string; reply: string; error: string; actionResult: string };
+type ToolResult = { status: string; message: string };
+type Tool = (name: string, args: unknown) => ToolResult;
+type Capture = { stream: MediaStream; source: MediaStreamAudioSourceNode; node: AudioWorkletNode;
+  sink: GainNode; timer: number; flushTimer?: number };
+
+const initial: LiveStatus = { phase: 'idle', heard: '', reply: '', error: '', actionResult: '' };
+const genericError = 'Gemini Live is unavailable. Cursor, typed commands and basic voice are still available.';
+
+function appendText(current: string, chunk: string) {
+  return (chunk.startsWith(current) ? chunk : current + chunk).slice(0, 1600);
+}
+
+class LiveVoice {
+  private status = initial;
+  private socket: WebSocket | null = null;
+  private audio: AudioContext | null = null;
+  private capture: Capture | null = null;
+  private generation = 0;
+  private workletLoaded = false;
+  private playbackTime = 0;
+  private sources = new Set<AudioBufferSourceNode>();
+  private toolResults = new Map<string, ToolResult>();
+
+  constructor(private publish: (status: LiveStatus) => void, private tool: Tool) {}
+
+  private update(update: Partial<LiveStatus>) {
+    this.status = { ...this.status, ...update };
+    this.publish(this.status);
+  }
+
+  private dispatch(message: object) {
+    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
+  }
+
+  private haltPlayback() {
+    for (const source of this.sources) source.stop();
+    this.sources.clear();
+    this.playbackTime = 0;
+  }
+
+  private play(bytes: ArrayBuffer) {
+    if (!this.audio || bytes.byteLength < 2 || bytes.byteLength % 2) return;
+    const samples = new DataView(bytes);
+    const buffer = this.audio.createBuffer(1, bytes.byteLength / 2, 24_000);
+    const output = buffer.getChannelData(0);
+    for (let i = 0; i < output.length; i += 1) output[i] = samples.getInt16(i * 2, true) / 32768;
+    const source = this.audio.createBufferSource();
+    source.buffer = buffer;
+    source.connect(this.audio.destination);
+    const when = Math.max(this.audio.currentTime + 0.02, this.playbackTime);
+    source.start(when);
+    this.playbackTime = when + buffer.duration;
+    this.sources.add(source);
+    source.onended = () => this.sources.delete(source);
+  }
+
+  private message(data: string | ArrayBuffer) {
+    if (data instanceof ArrayBuffer) {
+      this.play(data);
+      return;
+    }
+    const event = JSON.parse(data);
+    if (!event || typeof event !== 'object') return;
+    if (event.type === 'heard' && typeof event.text === 'string') this.update({ heard: appendText(this.status.heard, event.text) });
+    if (event.type === 'reply' && typeof event.text === 'string') this.update({ reply: appendText(this.status.reply, event.text) });
+    if (event.type === 'turn_done') this.update({
+      phase: 'idle', actionResult: this.status.actionResult || 'No bench changes this turn.',
+    });
+    if (event.type === 'tool' && this.status.phase === 'thinking' && typeof event.id === 'string' && typeof event.name === 'string') {
+      const result = this.toolResults.get(event.id) ?? this.tool(event.name, event.args);
+      this.toolResults.set(event.id, result);
+      if (event.name === 'edit_bench') this.update({ actionResult: result.message });
+      this.dispatch({ type: 'tool_result', id: event.id, result });
+    }
+  }
+
+  private async connect(generation: number) {
+    if (this.socket?.readyState === WebSocket.OPEN) return;
+    let configuration: { configured?: boolean; message?: string };
+    try {
+      const response = await fetch('/api/live/status', { signal: AbortSignal.timeout(4_000), cache: 'no-store' });
+      if (!response.ok) throw new Error();
+      configuration = await response.json();
+    } catch {
+      throw new Error('The optional Gemini gateway is off. Cursor, typed commands and basic voice are still available.');
+    }
+    if (generation !== this.generation) return;
+    if (!configuration.configured) throw new Error(configuration.message || genericError);
+
+    const url = new URL('/api/live/ws', location.href);
+    url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const socket = new WebSocket(url);
+    socket.binaryType = 'arraybuffer';
+    this.socket = socket;
+    this.toolResults.clear();
+    return new Promise<void>((resolve, reject) => {
+      let ready = false;
+      const timer = window.setTimeout(() => reject(new Error('Gemini Live did not connect in time.')), 12_000);
+      const fail = (message: string) => {
+        window.clearTimeout(timer);
+        if (!ready) reject(new Error(message));
+        else if (this.socket === socket) this.shutdown(message);
+      };
+      socket.onmessage = (event: MessageEvent<string | ArrayBuffer>) => {
+        if (this.socket !== socket) return;
+        try {
+          if (typeof event.data === 'string') {
+            const packet = JSON.parse(event.data);
+            if (packet.type === 'error') { fail(packet.message || genericError); return; }
+            if (packet.type === 'ready' && !ready) {
+              ready = true;
+              window.clearTimeout(timer);
+              resolve();
+              return;
+            }
+          }
+          this.message(event.data);
+        } catch {
+          fail(genericError);
+        }
+      };
+      socket.onerror = () => fail(genericError);
+      socket.onclose = () => fail('Gemini Live disconnected. Your bench is still available.');
+    });
+  }
+
+  async start() {
+    if (this.status.phase !== 'idle') return;
+    this.update({ phase: 'connecting', heard: '', reply: '', error: '', actionResult: '' });
+    this.haltPlayback();
+    const generation = ++this.generation;
+    let stream: MediaStream | null = null;
+    try {
+      if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) throw new Error('Live microphone audio requires a supported browser on localhost or HTTPS.');
+      const audio = this.audio ??= new AudioContext();
+      await audio.resume();
+      await this.connect(generation);
+      if (generation !== this.generation) return;
+      if (!this.workletLoaded) {
+        await audio.audioWorklet.addModule(workletUrl);
+        if (generation !== this.generation) return;
+        this.workletLoaded = true;
+      }
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
+      if (generation !== this.generation) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      const source = audio.createMediaStreamSource(stream);
+      const node = new AudioWorkletNode(audio, 'bench-pcm', { channelCount: 1 });
+      const sink = audio.createGain();
+      sink.gain.value = 0;
+      const capture = { stream, source, node, sink, timer: window.setTimeout(() => this.stop(), 12_000) };
+      this.capture = capture;
+      node.port.onmessage = (event: MessageEvent) => {
+        if (this.capture !== capture) return;
+        if (event.data === 'finished') { this.finish(capture); return; }
+        if (event.data instanceof ArrayBuffer && this.socket?.readyState === WebSocket.OPEN) this.socket.send(event.data);
+      };
+      node.onprocessorerror = () => this.shutdown('The microphone stream failed. Try again or use local controls.');
+      this.dispatch({ type: 'start' });
+      source.connect(node).connect(sink).connect(audio.destination);
+      this.update({ phase: 'listening' });
+    } catch (error) {
+      stream?.getTracks().forEach((track) => track.stop());
+      if (generation !== this.generation) return;
+      this.shutdown(error instanceof DOMException && error.name === 'NotAllowedError'
+        ? 'Microphone permission was denied. You can still use local controls.'
+        : error instanceof Error ? error.message : genericError);
+    }
+  }
+
+  stop() {
+    const capture = this.capture;
+    if (!capture || this.status.phase !== 'listening') return;
+    window.clearTimeout(capture.timer);
+    this.update({ phase: 'thinking' });
+    capture.stream.getTracks().forEach((track) => track.stop());
+    capture.node.port.postMessage('finish');
+    capture.flushTimer = window.setTimeout(() => this.finish(capture), 300);
+  }
+
+  private stopCapture() {
+    const capture = this.capture;
+    if (!capture) return;
+    this.capture = null;
+    window.clearTimeout(capture.timer);
+    window.clearTimeout(capture.flushTimer);
+    capture.stream.getTracks().forEach((track) => track.stop());
+    capture.node.port.onmessage = null;
+    capture.source.disconnect();
+    capture.node.disconnect();
+    capture.sink.disconnect();
+  }
+
+  private finish(capture: Capture) {
+    if (this.capture !== capture) return;
+    this.stopCapture();
+    this.dispatch({ type: 'end' });
+  }
+
+  shutdown(error = '', publish = true) {
+    ++this.generation;
+    this.stopCapture();
+    this.haltPlayback();
+    const socket = this.socket;
+    this.socket = null;
+    socket?.close();
+    this.workletLoaded = false;
+    if (this.audio) void this.audio.close().catch(() => undefined);
+    this.audio = null;
+    if (publish) this.update({ phase: 'idle', error });
+  }
+}
+
+export function useGeminiLive(tool: Tool) {
+  const [status, setStatus] = useState(initial);
+  const client = useRef<LiveVoice | null>(null);
+  useEffect(() => () => client.current?.shutdown('', false), []);
+
+  function toggle() {
+    const current = client.current ??= new LiveVoice(setStatus, tool);
+    if (status.phase === 'listening') current.stop();
+    else void current.start();
+  }
+
+  function close() {
+    client.current?.shutdown();
+    setStatus(initial);
+  }
+
+  return { ...status, toggle, close };
+}

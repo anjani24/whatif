@@ -1,0 +1,133 @@
+import asyncio
+from contextlib import asynccontextmanager
+import os
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+from google.auth.exceptions import DefaultCredentialsError
+from starlette.websockets import WebSocketDisconnect
+
+from server import live
+
+
+def server_message(**overrides):
+    return SimpleNamespace(**{
+        "tool_call_cancellation": None, "tool_call": None, "server_content": None, "data": None,
+        **overrides,
+    })
+
+
+def transcript(**overrides):
+    return SimpleNamespace(**{
+        "input_transcription": None, "output_transcription": None,
+        "turn_complete": False, "interrupted": False, **overrides,
+    })
+
+
+class FakeLiveSession:
+    def __init__(self):
+        self.messages = asyncio.Queue()
+        self.audio = []
+        self.results = []
+
+    async def send_realtime_input(self, **kwargs):
+        if "audio" in kwargs:
+            self.audio.append(kwargs["audio"])
+        if "activity_end" in kwargs:
+            await self.messages.put(server_message(server_content=transcript(
+                input_transcription=SimpleNamespace(text="Wire two का loose end जोड़ो"),
+            )))
+            await self.messages.put(server_message(tool_call=SimpleNamespace(function_calls=[
+                SimpleNamespace(id="call-1", name="inspect_bench", args={}),
+            ])))
+
+    async def send_tool_response(self, function_responses):
+        self.results.extend(function_responses)
+        if function_responses[0].name == "inspect_bench":
+            revision = function_responses[0].response["snapshot"]["revision"]
+            await self.messages.put(server_message(tool_call=SimpleNamespace(function_calls=[
+                SimpleNamespace(id="call-2", name="edit_bench",
+                                args={"revision": revision, "actions": [{"op": "add", "kind": "wire", "count": 2}]}),
+            ])))
+            return
+        await self.messages.put(server_message(server_content=transcript(
+            output_transcription=SimpleNamespace(text="दो तार रख दिए।"), turn_complete=True,
+        ), data=b"\x01\x00"))
+
+    async def receive(self):
+        while True:
+            message = await self.messages.get()
+            yield message
+            if message.server_content and message.server_content.turn_complete:
+                return
+
+
+class GatewayTests(unittest.TestCase):
+    origin = {"origin": "http://localhost:3000"}
+
+    def test_key_free_status_and_connection(self):
+        with patch.dict(os.environ, {"GOOGLE_CLOUD_PROJECT": ""}), TestClient(live.app) as client:
+            self.assertFalse(client.get("/api/live/status").json()["configured"])
+            with client.websocket_connect("/api/live/ws", headers=self.origin) as ws:
+                self.assertEqual(ws.receive_json()["type"], "error")
+
+    def test_rejects_unknown_origin(self):
+        with TestClient(live.app) as client, self.assertRaises(WebSocketDisconnect) as info:
+            with client.websocket_connect("/api/live/ws", headers={"origin": "https://unrelated.example"}):
+                self.fail("An unrelated origin should be rejected.")
+        self.assertEqual(info.exception.code, 1008)
+
+    def test_missing_adc_has_a_readable_error(self):
+        @asynccontextmanager
+        async def unavailable(_):
+            if True:
+                raise DefaultCredentialsError()
+            yield
+
+        with patch.dict(os.environ, {"GOOGLE_CLOUD_PROJECT": "temporary-test"}), \
+                patch.object(live, "open_session", unavailable), TestClient(live.app) as client:
+            with client.websocket_connect("/api/live/ws", headers=self.origin) as ws:
+                self.assertIn("credentials are missing", ws.receive_json()["message"])
+
+    def test_pcm_tool_response_captions_and_audio_relay(self):
+        session = FakeLiveSession()
+
+        @asynccontextmanager
+        async def mock_session(_):
+            yield session
+
+        with patch.dict(os.environ, {"GOOGLE_CLOUD_PROJECT": "temporary-test"}), \
+                patch.object(live, "open_session", mock_session), TestClient(live.app) as client:
+            with client.websocket_connect("/api/live/ws", headers=self.origin) as ws:
+                self.assertEqual(ws.receive_json(), {"type": "ready"})
+                ws.send_json({"type": "start"})
+                ws.send_bytes(b"\x10\x00" * 640)
+                ws.send_json({"type": "end"})
+                self.assertEqual(ws.receive_json()["type"], "heard")
+                self.assertEqual(ws.receive_json(), {
+                    "type": "tool", "name": "inspect_bench", "id": "call-1", "args": {},
+                })
+                ws.send_json({"type": "tool_result", "id": "call-1", "result": {"status": "ok", "snapshot": {"revision": 3}}})
+                edit = ws.receive_json()
+                self.assertEqual((edit["name"], edit["args"]["revision"]), ("edit_bench", 3))
+                ws.send_json({"type": "tool_result", "id": "call-2", "result": {"status": "ok", "snapshot": {"revision": 4}}})
+                self.assertEqual(ws.receive_json(), {"type": "reply", "text": "दो तार रख दिए।"})
+                self.assertEqual(ws.receive_bytes(), b"\x01\x00")
+                self.assertEqual(ws.receive_json(), {"type": "turn_done"})
+        self.assertEqual(session.audio[0].mime_type, "audio/pcm;rate=16000")
+        self.assertEqual(len(session.audio[0].data), 1280)
+        self.assertEqual(session.results[0].name, "inspect_bench")
+        self.assertEqual(session.results[0].id, "call-1")
+        self.assertEqual(session.results[1].name, "edit_bench")
+        self.assertEqual(session.results[1].id, "call-2")
+
+    def test_bench_tools_wait_for_their_results(self):
+        declarations = live.tool_config()[0].function_declarations
+        self.assertEqual([item.name for item in declarations], ["inspect_bench", "edit_bench"])
+        self.assertTrue(all(item.behavior == "BLOCKING" for item in declarations))
+
+
+if __name__ == "__main__":
+    unittest.main()
