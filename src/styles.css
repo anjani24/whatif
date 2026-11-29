@@ -1,0 +1,35 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, sans-serif;
+  background: #101721;
+  color: #f2f6fc;
+}
+
+body {
+  margin: 0;
+}
+
+.lab {
+  width: min(42rem, calc(100% - 3rem));
+  margin: 0 auto;
+  padding-block: clamp(4rem, 16vh, 10rem);
+}
+
+.lab-name {
+  color: #9bdecf;
+  font-weight: 650;
+}
+
+h1 {
+  margin-block: 0.55em 0.35em;
+  font-size: clamp(2.1rem, 6vw, 4rem);
+  line-height: 1.08;
+  text-wrap: balance;
+}
+
+.lab-intro {
+  max-width: 35rem;
+  color: #cbd6e5;
+  font-size: 1.125rem;
+  line-height: 1.6;
+}
