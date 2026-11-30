@@ -1,8 +1,15 @@
 # WhatIf
 
 WhatIf opens on the first-person Circuit Bench. Add parts and wires from the toolbar,
-select a wire end, then select a terminal. Switch between POV, Overhead and Orbit
+select a wire end, then select a terminal. Use **Remove items** to take a part or
+wire off the bench, or **Reset bench** to clear the circuit. Removing a part
+leaves its wire ends loose for reuse. Switch between POV, Overhead and Orbit
 without resetting the experiment. Earth–Moon Cricket is a separate destination.
+
+Choose **Multimeter**, then select the red probe and a terminal. Repeat with
+the black probe. The DC reading updates as you change the circuit. You can
+also type or say “Measure voltage across Battery 1.” When the terminals are
+on separate circuits, the display says **No shared reference**.
 
 ## Start without credentials
 

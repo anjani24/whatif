@@ -5,6 +5,23 @@ import { solveCircuit } from '../src/circuit/sandbox.ts';
 
 const command = (bench: PlayableBench, text: string) => editBench(bench, { type: 'command', text }).bench;
 
+test('removing parts or wires preserves unrelated connections and never reuses numbers before reset', () => {
+  let bench = command(NEW_BENCH, 'Add a battery, two bulbs and two wires.');
+  assert.equal(command(bench, 'Remove the bulb.'), bench);
+  bench = command(bench, 'Connect the red wire to the battery positive terminal.');
+  bench = editBench(bench, { type: 'select', end: { wireId: 'wire-1', end: 1 } }).bench;
+  bench = editBench(bench, { type: 'attach', contact: { partId: 'bulb-1', terminal: 0 } }).bench;
+  bench = command(bench, 'Remove bulb one.');
+  assert.deepEqual(bench.circuit.wires[0].ends, [{ partId: 'battery-1', terminal: 0 }, null]);
+  const active = editBench(bench, { type: 'select', end: { wireId: 'wire-1', end: 0 } }).bench;
+  bench = command(active, 'Remove wire one.');
+  assert.equal(bench.selected, null);
+  bench = command(bench, 'Add a bulb and a wire.');
+  assert.deepEqual(bench.circuit.parts.map(({ id }) => id), ['battery-1', 'bulb-2', 'bulb-3']);
+  assert.deepEqual(bench.circuit.wires.map(({ id }) => id), ['wire-2', 'wire-3']);
+  assert.equal(command(bench, 'Reset the bench.').circuit.parts.length, 0);
+});
+
 test('repeated and counted additions allocate distinct parts and wire IDs', () => {
   const first = command(NEW_BENCH, 'Add a battery, two bulbs, a switch, and five wires.');
   const next = editBench(first, { type: 'add', items: ['bulb', 'wire'] }).bench;

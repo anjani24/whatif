@@ -21,6 +21,7 @@ LOCAL_ORIGINS = {
     for host in ("localhost", "127.0.0.1") for port in (3000, 8000)
 }
 MAX_UTTERANCE_BYTES = 16_000 * 2 * 16
+MAX_BENCH_ACTIONS = 48
 MAX_SESSIONS = asyncio.Semaphore(2)
 
 INSTRUCTIONS = """
@@ -35,8 +36,26 @@ is battery negative or terminal B; wire ends 0 and 1 are A and B.
 
 After making the inspect_bench call, wait for its result. If the request is
 clear, immediately call edit_bench with the returned revision and the ordered
-actions. Wait for the edit result before saying that anything was added,
-connected, switched, or changed. Do not replace existing wiring unless asked.
+actions. Account for every clause before sending the batch. Include explicit
+counts, both ends of every requested connection, requested switch states, and
+any camera change. If any requested edit is ambiguous or cannot be done,
+explain or ask before applying any of that request. For new IDs, use the
+nextNumbers for each kind from the inspected snapshot, then count forward
+within that kind. A reset restarts numbering at 1 and leaves the view alone.
+Do not reuse numbers of removed items. Place an add before edits referencing it.
+Use remove_part or remove_wire only for a clearly identified requested item.
+Removing a part leaves its connected wire ends loose on the bench. Detaching
+an end is different from removing a wire. Use reset only when the student
+explicitly requests clearing the whole bench. Do not reset to solve a wiring problem.
+The bench has one ideal DC multimeter. Use add_meter to put it on the bench,
+remove_meter to remove it, and measure_voltage with a partId to add it if
+needed and place red on terminal 0 and black on terminal 1 of that part.
+For individual probe placement, use place_probe with probe, partId, and
+terminal. If needed, add_meter before place_probe in the same batch.
+Read the actual signed voltageV or meter status from the returned snapshot.
+If the status is floating, explain the lack of a shared reference.
+Wait for the edit result before saying that anything was added, connected,
+switched, or changed. Do not replace existing wiring unless asked.
 For a requested parallel bulb and fan with a switch controlling only the fan,
 use a direct bulb branch and a separate battery-to-switch-to-fan return branch.
 Leave the switch in its current state unless the requested outcome requires
@@ -59,14 +78,17 @@ def tool_config():
         return types.Schema(type=kind, **kwargs)
 
     action = field("OBJECT", required=["op"], properties={
-        "op": field("STRING", enum=["add", "attach", "detach", "set_switch", "view"]),
+        "op": field("STRING", enum=["add", "attach", "detach", "set_switch", "view",
+                                   "remove_part", "remove_wire", "reset", "add_meter", "remove_meter",
+                                   "measure_voltage", "place_probe"]),
         "kind": field("STRING", enum=["battery", "bulb", "fan", "switch", "wire"],
                       description="Required for add."),
         "count": field("INTEGER", minimum=1, maximum=12, description="Required for add."),
-        "wireId": field("STRING", description="Required for attach and detach. Existing wire ID."),
+        "wireId": field("STRING", description="Required for attach, detach, and remove_wire. Existing wire ID."),
         "end": field("INTEGER", minimum=0, maximum=1, description="Required for attach and detach. A=0, B=1."),
-        "partId": field("STRING", description="Required for attach and set_switch. Existing part ID."),
-        "terminal": field("INTEGER", minimum=0, maximum=1, description="Required for attach. Positive or A=0, negative or B=1."),
+        "partId": field("STRING", description="Required for attach, set_switch, remove_part, measure_voltage and place_probe. Existing part ID."),
+        "terminal": field("INTEGER", minimum=0, maximum=1, description="Required for attach and place_probe. Positive or A=0, negative or B=1."),
+        "probe": field("STRING", enum=["red", "black"], description="Required for place_probe."),
         "closed": field("BOOLEAN", description="Required for set_switch. True conducts, false disconnects."),
         "view": field("STRING", enum=["pov", "overhead", "orbit"], description="Required for view."),
     })
@@ -81,7 +103,7 @@ def tool_config():
             behavior=types.Behavior.BLOCKING,
             parameters=field("OBJECT", required=["revision", "actions"], properties={
                 "revision": field("INTEGER", minimum=0),
-                "actions": field("ARRAY", items=action, min_items=1, max_items=24),
+                "actions": field("ARRAY", items=action, min_items=1, max_items=MAX_BENCH_ACTIONS),
             }),
         ),
     ])]

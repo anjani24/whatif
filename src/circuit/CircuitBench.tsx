@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { VIEWS } from './bench';
-import { editBench, endName, NEW_BENCH, partName, sameEnd, terminalName, wireNumber, wireColor, PART_NAMES,
+import { editBench, endName, NEW_BENCH, partName, sameEnd, terminalName, wireNumber, wireColor, PART_NAMES, PROBES, readMeter,
   type BenchAction, type ItemKind, type PlayableBench } from './playableBench';
 import { solveCircuit, type Part, type Reading } from './sandbox';
 import { useVoiceCommand } from './useVoiceCommand';
@@ -17,6 +17,8 @@ const commands = {
   connect: 'Connect the battery to the bulb.',
   move: 'Move the wires from the bulb to the fan.',
   manual: 'Connect the red wire to the battery’s positive terminal.',
+  remove: 'Remove bulb one.',
+  measure: 'Measure voltage across Battery 1.',
   overhead: 'Show me from above.',
   reset: 'Reset the bench.',
 };
@@ -30,12 +32,12 @@ function readingLabel(part: Part, reading: Reading | undefined) {
 }
 
 function WiringControls({ bench, dispatch }: { bench: PlayableBench; dispatch: (action: BenchAction) => void }) {
-  if (!bench.circuit.wires.length) return null;
+  if (!bench.circuit.wires.length && !bench.meter) return null;
   return (
     <details className="circuit-examples wiring-controls">
       <summary>Wiring controls</summary>
       <div className="wiring-panel">
-        <p>Select any wire end to move it or disconnect it.</p>
+        <p>Select a wire end or a meter probe, then choose its terminal.</p>
         <div className="wiring-row" role="group" aria-label="Wire ends">
           {bench.circuit.wires.flatMap((wire) => terminals.map((end) => {
             const contact = wire.ends[end];
@@ -53,7 +55,7 @@ function WiringControls({ bench, dispatch }: { bench: PlayableBench; dispatch: (
         <div className="wiring-row" role="group" aria-label="Terminals and switches">
           {bench.circuit.parts.flatMap((part) => [
             ...terminals.map((terminal) => (
-              <button key={`${part.id}-${terminal}`} type="button" disabled={!bench.selected}
+              <button key={`${part.id}-${terminal}`} type="button" disabled={!bench.selected && !bench.meter?.selected}
                 onClick={() => dispatch({ type: 'attach', contact: { partId: part.id, terminal } })}>
                 {partName(part)} {terminalName(part, terminal)}
               </button>
@@ -72,6 +74,36 @@ function WiringControls({ bench, dispatch }: { bench: PlayableBench; dispatch: (
   );
 }
 
+function MeterControls({ bench, display, dispatch }: {
+  bench: PlayableBench; display: string; dispatch: (action: BenchAction) => void;
+}) {
+  const meter = bench.meter;
+  if (!meter) return null;
+  return (
+    <section className="dc-meter" aria-label="DC multimeter">
+      <div className="dc-meter-heading">
+        <span>DC voltage</span>
+        <output className="dc-meter-reading" aria-label="DC voltage reading">{display}</output>
+      </div>
+      <div className="dc-meter-probes">
+        {PROBES.map((probe) => {
+          const contact = meter[probe];
+          const part = contact && bench.circuit.parts.find(({ id }) => id === contact.partId);
+          return (
+            <button key={probe} type="button" className={`dc-probe ${probe}`}
+              aria-label={`Select ${probe} probe`} aria-pressed={meter.selected === probe}
+              onClick={() => dispatch({ type: 'select_probe', probe })}>
+              <strong>{probe === 'red' ? 'Red +' : 'Black −'}</strong>
+              <span>{part && contact ? `${partName(part)} ${terminalName(part, contact.terminal)}` : 'Loose'}</span>
+            </button>
+          );
+        })}
+      </div>
+      {meter.selected && <p className="dc-meter-hint">Click a terminal for the {meter.selected} probe.</p>}
+    </section>
+  );
+}
+
 export function CircuitBench() {
   const [state, setState] = useState({
     bench: NEW_BENCH,
@@ -83,7 +115,8 @@ export function CircuitBench() {
   const [input, setInput] = useState('');
   const [mode, setMode] = useState<'local' | 'live'>('local');
   const { bench, transcript, message } = state;
-  const { readings, shortedBatteries } = useMemo(() => solveCircuit(bench.circuit), [bench.circuit]);
+  const { readings, shortedBatteries, voltageBetween } = useMemo(() => solveCircuit(bench.circuit), [bench.circuit]);
+  const meterReading = readMeter(bench.meter, voltageBetween);
 
   const dispatch = useCallback((action: BenchAction) => {
     const current = latest.current;
@@ -129,11 +162,13 @@ export function CircuitBench() {
 
   useEffect(() => {
     const cancelSelection = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && bench.selected) dispatch({ type: 'select', end: null });
+      if (event.key !== 'Escape') return;
+      if (bench.meter?.selected) dispatch({ type: 'select_probe', probe: null });
+      else if (bench.selected) dispatch({ type: 'select', end: null });
     };
     window.addEventListener('keydown', cancelSelection);
     return () => window.removeEventListener('keydown', cancelSelection);
-  }, [bench.selected, dispatch]);
+  }, [bench.selected, bench.meter?.selected, dispatch]);
 
   function runBenchAction(action: BenchAction) {
     voice.clearMessage();
@@ -154,7 +189,7 @@ export function CircuitBench() {
   return (
     <main className="circuit-game">
       <Suspense fallback={<div className="bench-fallback">Opening the workshop…</div>}>
-        <BenchScene bench={bench} readings={readings} dispatch={runBenchAction} />
+        <BenchScene bench={bench} readings={readings} meterDisplay={meterReading.display} dispatch={runBenchAction} />
       </Suspense>
 
       <header className="circuit-top">
@@ -173,17 +208,42 @@ export function CircuitBench() {
         </div>
       </header>
 
-      <div className="bench-palette" role="group" aria-label="Add parts and wires">
+      <div className="bench-palette" role="group" aria-label="Bench items">
         {pieces.map((kind) => (
           <button key={kind} type="button" aria-label={`Add ${kind}`}
             onClick={() => runBenchAction({ type: 'add', items: [kind] })}>
             <span aria-hidden="true">+</span> {kind === 'wire' ? 'Wire' : PART_NAMES[kind]}
           </button>
         ))}
+        <button type="button" disabled={Boolean(bench.meter)} aria-label="Add multimeter"
+          onClick={() => runBenchAction({ type: 'add_meter' })}><span aria-hidden="true">+</span> Multimeter</button>
+        {(bench.circuit.parts.length > 0 || bench.circuit.wires.length > 0 || bench.meter) && (
+          <details className="bench-remove">
+            <summary>Remove items</summary>
+            <div className="bench-remove-list">
+              {bench.circuit.parts.map((part) => (
+                <button key={part.id} type="button"
+                  onClick={() => runBenchAction({ type: 'remove_part', partId: part.id })}>
+                  Remove {partName(part)}
+                </button>
+              ))}
+              {bench.circuit.wires.map((wire) => (
+                <button key={wire.id} type="button"
+                  onClick={() => runBenchAction({ type: 'remove_wire', wireId: wire.id })}>
+                  Remove wire {wireNumber(wire.id)}
+                </button>
+              ))}
+              {bench.meter && <button type="button" onClick={() => runBenchAction({ type: 'remove_meter' })}>Remove multimeter</button>}
+            </div>
+          </details>
+        )}
+        <button type="button" className="bench-reset" disabled={!bench.circuit.parts.length && !bench.circuit.wires.length && !bench.meter}
+          onClick={() => runBenchAction({ type: 'reset' })}>Reset bench</button>
       </div>
       {bench.view === 'orbit' && <p className="orbit-hint">Drag to orbit the bench</p>}
 
       <footer className="circuit-hud">
+        <MeterControls bench={bench} display={meterReading.display} dispatch={runBenchAction} />
         {shortedBatteries.length > 0 && (
           <p className="bench-short" role="alert">Short circuit · Battery protection engaged. Move or detach a wire to restore power.</p>
         )}

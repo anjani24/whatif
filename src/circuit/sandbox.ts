@@ -180,5 +180,11 @@ export function solveCircuit({ parts, wires }: Circuit) {
     }
   });
 
-  return { readings, shortedBatteries };
+  function voltageBetween(red: Contact, black: Contact): number | null {
+    const a = node(contactIndex(red)!);
+    const b = node(contactIndex(black)!);
+    return islands.find(a) === islands.find(b) ? clean(values[a] - values[b]) : null;
+  }
+
+  return { readings, shortedBatteries, voltageBetween };
 }

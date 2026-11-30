@@ -1,21 +1,23 @@
-import { editBench, PART_LIMIT, WIRE_LIMIT, partName, wireColor, type ItemKind, type PlayableBench } from './playableBench.ts';
+import { editBench, PART_LIMIT, WIRE_LIMIT, partName, readMeter, wireColor, type ItemKind, type PlayableBench } from './playableBench.ts';
 import { solveCircuit } from './sandbox.ts';
 
 const kinds: readonly ItemKind[] = ['battery', 'bulb', 'fan', 'switch', 'wire'];
-const maxActions = 24;
+export const MAX_LIVE_ACTIONS = 48;
 
 export function liveSnapshot(bench: PlayableBench, revision: number) {
-  const { readings, shortedBatteries } = solveCircuit(bench.circuit);
+  const { readings, shortedBatteries, voltageBetween } = solveCircuit(bench.circuit);
   return {
     revision,
     view: bench.view,
     limits: { parts: PART_LIMIT, wires: WIRE_LIMIT },
+    nextNumbers: bench.nextNumbers,
     parts: bench.circuit.parts.map((part) => ({
       ...part, label: partName(part), reading: readings.get(part.id),
       terminals: part.kind === 'battery' ? ['positive', 'negative'] : ['A', 'B'],
     })),
     wires: bench.circuit.wires.map((wire) => ({ ...wire, color: wireColor(wire.id, bench).name })),
     selected: bench.selected,
+    meter: bench.meter && { ...bench.meter, ...readMeter(bench.meter, voltageBetween) },
     shortedBatteries,
   };
 }
@@ -37,11 +39,11 @@ export function applyLiveEdit(bench: PlayableBench, revision: number, request: u
   const failed = (status: string, message: string) => ({
     bench,
     revision,
-    response: { status, retryable: false, message, snapshot: liveSnapshot(bench, revision) },
+    response: { status, retryable: false, message, acceptedActions: 0, snapshot: liveSnapshot(bench, revision) },
   });
   if (!record(request) || !Number.isSafeInteger(request.revision) || !Array.isArray(request.actions)
-    || request.actions.length < 1 || request.actions.length > maxActions) {
-    return failed('invalid_argument', 'Send a bench revision and 1–24 actions.');
+    || request.actions.length < 1 || request.actions.length > MAX_LIVE_ACTIONS) {
+    return failed('invalid_argument', `Send a bench revision and 1–${MAX_LIVE_ACTIONS} actions.`);
   }
   if (request.revision !== revision) {
     return failed('stale_bench', 'The bench changed. Ask the student to repeat the command using the current bench.');
@@ -90,6 +92,43 @@ export function applyLiveEdit(bench: PlayableBench, revision: number, request: u
           if (part.closed !== closed) next = editBench(next, { type: 'toggle', partId: part.id }).bench;
           break;
         }
+        case 'remove_part':
+        case 'remove_wire': {
+          const isPart = action.op === 'remove_part';
+          const id = isPart ? action.partId : action.wireId;
+          if (typeof id !== 'string') validationError('Choose the exact part or wire ID to remove.');
+          const result = editBench(next, isPart
+            ? { type: 'remove_part', partId: id } : { type: 'remove_wire', wireId: id });
+          if (result.bench === next) validationError(result.message);
+          next = result.bench;
+          break;
+        }
+        case 'reset':
+          next = editBench(next, { type: 'reset' }).bench;
+          break;
+        case 'add_meter':
+        case 'remove_meter':
+          next = editBench(next, { type: action.op }).bench;
+          break;
+        case 'measure_voltage':
+        case 'place_probe': {
+          const { partId } = action;
+          if (typeof partId !== 'string') validationError('Choose the exact part ID for the voltage measurement.');
+          let request;
+          if (action.op === 'measure_voltage') {
+            request = { type: 'measure_voltage', partId } as const;
+          } else {
+            const { probe, terminal } = action;
+            if ((probe !== 'red' && probe !== 'black') || !numberEnd(terminal)) {
+              validationError('Choose a red or black probe and terminal 0 or 1.');
+            }
+            request = { type: 'place_probe', probe, contact: { partId, terminal } } as const;
+          }
+          const result = editBench(next, request);
+          if (result.bench === next) validationError(result.message);
+          next = result.bench;
+          break;
+        }
         case 'view':
           if (action.view !== 'pov' && action.view !== 'orbit' && action.view !== 'overhead') validationError('Choose POV, Orbit, or Overhead.');
           if (next.view !== action.view) next = { ...next, view: action.view };
@@ -109,9 +148,11 @@ export function applyLiveEdit(bench: PlayableBench, revision: number, request: u
     revision: nextRevision,
     response: {
       status: 'ok', retryable: false,
+      acceptedActions: request.actions.length,
       message: snapshot.shortedBatteries.length
         ? 'Bench updated. Battery protection is active because the battery is shorted.'
-        : next === bench ? 'The bench already matches the requested settings.' : 'Bench updated.',
+        : next === bench ? 'The bench already matches the requested settings.'
+          : request.actions.length === 1 ? 'Bench updated.' : `Bench updated. ${request.actions.length} actions accepted.`,
       snapshot,
     },
   };

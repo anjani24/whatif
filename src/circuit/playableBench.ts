@@ -12,13 +12,20 @@ export const WIRE_COLORS = [
 ] as const;
 
 export type WireEnd = { wireId: string; end: 0 | 1 };
+export type Probe = 'red' | 'black';
+export type Meter = { red: Contact | null; black: Contact | null; selected: Probe | null };
+export const PROBES = ['red', 'black'] as const;
+const emptyMeter: Meter = { red: null, black: null, selected: null };
 type WireColorName = typeof WIRE_COLORS[number]['name'];
 export type PlayableBench = {
   circuit: Circuit; view: View; selected: WireEnd | null;
   wireColors: Readonly<Record<string, WireColorName>>;
+  nextNumbers: Readonly<Record<ItemKind, number>>;
+  meter: Meter | null;
 };
 export const NEW_BENCH: PlayableBench = {
   circuit: { parts: [], wires: [] }, view: 'pov', selected: null, wireColors: {},
+  nextNumbers: { battery: 1, bulb: 1, fan: 1, switch: 1, wire: 1 }, meter: null,
 };
 
 export type BenchAction =
@@ -27,6 +34,13 @@ export type BenchAction =
   | { type: 'attach'; contact: Contact }
   | { type: 'detach' }
   | { type: 'toggle'; partId: string }
+  | { type: 'remove_part'; partId: string }
+  | { type: 'remove_wire'; wireId: string }
+  | { type: 'reset' }
+  | { type: 'add_meter' | 'remove_meter' }
+  | { type: 'select_probe'; probe: Probe | null }
+  | { type: 'place_probe'; probe: Probe; contact: Contact }
+  | { type: 'measure_voltage'; partId: string }
   | { type: 'command'; text: string };
 
 export const partName = (part: Part) => `${PART_NAMES[part.kind]} ${part.id.split('-').at(-1)}`;
@@ -36,6 +50,15 @@ export const wireColor = (id: string, bench: PlayableBench) =>
 export const endName = (end: 0 | 1) => end === 0 ? 'A' : 'B';
 export const terminalName = (part: Part, terminal: 0 | 1) =>
   part.kind === 'battery' ? (terminal === 0 ? 'positive' : 'negative') : endName(terminal);
+
+export function readMeter(meter: Meter | null, voltageBetween: (red: Contact, black: Contact) => number | null) {
+  if (!meter?.red || !meter.black) return { status: 'unplaced', voltageV: null, display: 'Place both probes' } as const;
+  const voltageV = voltageBetween(meter.red, meter.black);
+  if (voltageV === null) return { status: 'floating', voltageV, display: 'No shared reference' } as const;
+  const rounded = Number(voltageV.toFixed(2));
+  return { status: 'reading', voltageV,
+    display: `${rounded > 0 ? '+' : rounded < 0 ? '−' : ''}${Math.abs(rounded).toFixed(2)} V` } as const;
+}
 
 export function sameEnd(a: WireEnd | null, b: WireEnd) {
   return a?.wireId === b.wireId && a.end === b.end;
@@ -78,34 +101,39 @@ export function editBench(bench: PlayableBench, action: BenchAction): { bench: P
     case 'add': {
       const wireCount = action.items.filter((item) => item === 'wire').length;
       if (wires.length + wireCount > WIRE_LIMIT || parts.length + action.items.length - wireCount > PART_LIMIT) {
-        return finish(`This bench fits ${PART_LIMIT} parts and ${WIRE_LIMIT} wires. Reset the bench to start again.`);
+        return finish(`This bench fits ${PART_LIMIT} parts and ${WIRE_LIMIT} wires. Remove an item to make room.`);
       }
       const nextParts = [...parts];
       const nextWires = [...wires];
       const wireColors = { ...bench.wireColors };
+      const nextNumbers = { ...bench.nextNumbers };
       for (const kind of action.items) {
+        const id = `${kind}-${nextNumbers[kind]++}`;
         if (kind === 'wire') {
-          const id = `wire-${nextWires.length + 1}`;
           const color = action.colors?.[nextWires.length - wires.length];
           if (color) wireColors[id] = color;
           nextWires.push({ id, ends: [null, null] });
         } else {
-          const id = `${kind}-${nextParts.filter((part) => part.kind === kind).length + 1}`;
           nextParts.push(kind === 'switch' ? { id, kind, closed: false } : { id, kind });
         }
       }
-      return finish('Added to bench.', { ...bench, wireColors, circuit: { parts: nextParts, wires: nextWires } });
+      return finish('Added to bench.', { ...bench, wireColors, nextNumbers, circuit: { parts: nextParts, wires: nextWires } });
     }
     case 'select': {
       const selected = action.end;
       if (!selected || sameEnd(bench.selected, selected)) return finish('', { ...bench, selected: null });
       if (!wires.some((wire) => wire.id === selected.wireId)) return finish('That wire is no longer on the bench.');
-      return finish('', { ...bench, selected });
+      return finish('', { ...bench, selected, meter: bench.meter ? { ...bench.meter, selected: null } : null });
     }
     case 'attach':
     case 'detach': {
       const selected = bench.selected;
-      if (!selected) return finish('Choose a wire end first.');
+      if (!selected) {
+        if (action.type === 'attach' && bench.meter?.selected) {
+          return editBench(bench, { type: 'place_probe', probe: bench.meter.selected, contact: action.contact });
+        }
+        return finish('Choose a wire end or a meter probe first.');
+      }
       const wire = wires.find(({ id }) => id === selected.wireId);
       if (!wire) return finish('That wire is no longer on the bench.', { ...bench, selected: null });
       if (action.type === 'detach') {
@@ -123,9 +151,95 @@ export function editBench(bench: PlayableBench, action: BenchAction): { bench: P
         circuit: { ...bench.circuit, parts: parts.map((item) =>
           item === part ? { ...part, closed: !part.closed } : item) } });
     }
+    case 'remove_part': {
+      const part = parts.find(({ id }) => id === action.partId);
+      if (!part) return finish('That part is no longer on the bench.');
+      let disconnected = false;
+      const nextWires = wires.map((wire): Wire => {
+        const [first, second] = wire.ends;
+        const a = first?.partId === part.id ? null : first;
+        const b = second?.partId === part.id ? null : second;
+        if (a === first && b === second) return wire;
+        disconnected = true;
+        return { ...wire, ends: [a, b] };
+      });
+      const meter = bench.meter && {
+        ...bench.meter,
+        red: bench.meter.red?.partId === part.id ? null : bench.meter.red,
+        black: bench.meter.black?.partId === part.id ? null : bench.meter.black,
+      };
+      return finish(`Removed ${partName(part)}.${disconnected ? ' Its wire ends are now loose.' : ''}`, {
+        ...bench, meter, circuit: { parts: parts.filter((item) => item !== part), wires: nextWires },
+      });
+    }
+    case 'remove_wire': {
+      if (!wires.some(({ id }) => id === action.wireId)) return finish('That wire is no longer on the bench.');
+      const wireColors = { ...bench.wireColors };
+      delete wireColors[action.wireId];
+      return finish(`Removed wire ${wireNumber(action.wireId)}.`, {
+        ...bench, wireColors,
+        selected: bench.selected?.wireId === action.wireId ? null : bench.selected,
+        circuit: { parts, wires: wires.filter(({ id }) => id !== action.wireId) },
+      });
+    }
+    case 'reset':
+      return finish('Bench cleared.', { ...NEW_BENCH, view: bench.view });
+    case 'add_meter':
+      return bench.meter ? finish('The DC multimeter is already on the bench.')
+        : finish('DC multimeter added. Select a probe and click a terminal.', { ...bench, meter: emptyMeter });
+    case 'remove_meter':
+      return bench.meter ? finish('Multimeter removed.', { ...bench, meter: null }) : finish('There’s no multimeter on the bench.');
+    case 'select_probe':
+      if (!bench.meter) return finish('Add the multimeter first.');
+      return finish('', { ...bench, selected: null, meter: { ...bench.meter,
+        selected: bench.meter.selected === action.probe ? null : action.probe } });
+    case 'place_probe': {
+      if (!bench.meter) return finish('Add the multimeter first.');
+      const part = parts.find(({ id }) => id === action.contact.partId);
+      if (!part) return finish('That terminal is no longer on the bench.');
+      return finish(`The ${action.probe} probe is on ${partName(part)} ${terminalName(part, action.contact.terminal)}.`, {
+        ...bench, selected: null, meter: { ...bench.meter, [action.probe]: action.contact, selected: null },
+      });
+    }
+    case 'measure_voltage': {
+      const part = parts.find(({ id }) => id === action.partId);
+      if (!part) return finish('That part is no longer on the bench.');
+      return finish(`Measuring voltage across ${partName(part)}.`, { ...bench, selected: null, meter: {
+        red: { partId: part.id, terminal: 0 }, black: { partId: part.id, terminal: 1 }, selected: null,
+      } });
+    }
     case 'command': {
+      const plain = action.text.trim().toLowerCase().replace(/[.!?]+$/, '');
+      if (/^(?:add|remove)(?: a| the)?(?: dc)? (?:multimeter|voltmeter)$/.test(plain)) {
+        return editBench(bench, { type: plain.startsWith('add') ? 'add_meter' : 'remove_meter' });
+      }
+      const measure = /^measure(?: the)? voltage across (?:the )?(battery|bulb|fan|switch)(?: (\d+|one|two|three|four|five|six|seven|eight))?$/.exec(plain);
+      const place = /^(?:put|place|move) (?:the )?(red|black) probe (?:on|to) (?:the )?(battery|bulb|fan|switch)(?: (\d+|one|two|three|four|five|six|seven|eight))? (?:terminal )?(positive|negative|a|b)(?: terminal)?$/.exec(plain);
+      if (measure || place) {
+        const kind = measure?.[1] ?? place?.[2];
+        const number = measure?.[2] ?? place?.[3];
+        const matching = parts.filter((part) => part.kind === kind);
+        const index = number && (Number(number) || ['one','two','three','four','five','six','seven','eight'].indexOf(number) + 1);
+        const part = index ? matching.find(({ id }) => id === `${kind}-${index}`) : matching.length === 1 ? matching[0] : undefined;
+        if (!part) return finish(matching.length > 1 && !number ? `Which ${kind}? Use its number.` : 'That part is not on the bench.');
+        if (measure) return editBench(bench, { type: 'measure_voltage', partId: part.id });
+        if (place) return editBench(bench, { type: 'place_probe', probe: place[1] as Probe, contact: {
+          partId: part.id, terminal: /^(a|positive)$/.test(place[4]) ? 0 : 1,
+        } });
+      }
       const inventory = parseInventory(action.text);
       if (inventory) return editBench(bench, { type: 'add', items: inventory });
+      const removal = /^(?:remove|take away) (?:the )?(battery|bulb|fan|switch|wire)(?: (\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve))?[.!?]*$/i.exec(action.text.trim());
+      if (removal) {
+        const kind = removal[1].toLowerCase() as ItemKind;
+        const number = removal[2]?.toLowerCase();
+        const words = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve'];
+        const items = kind === 'wire' ? wires : parts.filter((part) => part.kind === kind);
+        const id = number ? `${kind}-${Number(number) || words.indexOf(number) + 1}`
+          : items.length === 1 ? items[0].id : undefined;
+        if (!id) return finish(items.length ? `Which ${kind}? Use its number.` : `There’s no ${kind} on the bench.`);
+        return editBench(bench, kind === 'wire' ? { type: 'remove_wire', wireId: id } : { type: 'remove_part', partId: id });
+      }
       const switchCall = /^(?:turn (?:the )?switch (on|off)|(?:open|close) (?:the )?switch)[.!?]*$/i.exec(action.text.trim());
       if (switchCall) {
         const switches = parts.filter((part) => part.kind === 'switch');
@@ -138,7 +252,7 @@ export function editBench(bench: PlayableBench, action: BenchAction): { bench: P
       if (!command) return finish('I didn’t recognize that command. Try an example or use the bench controls.');
       if (command.type === 'view') return finish({ pov: 'Back at the bench.', overhead: 'Overhead view.',
         orbit: 'Orbit view. Drag to look around.' }[command.view], { ...bench, view: command.view });
-      if (command.type === 'reset') return finish('Bench cleared.', { ...NEW_BENCH, view: bench.view });
+      if (command.type === 'reset') return editBench(bench, { type: 'reset' });
       if (command.type === 'add') {
         return editBench(bench, { type: 'add', colors: command.wires,
           items: [...command.devices, ...command.wires.map(() => 'wire' as const)] });

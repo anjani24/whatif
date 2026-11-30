@@ -30,7 +30,7 @@
   display: flex;
 }
 
-.circuit-top :is(nav, a), .circuit-hud .voice-console { pointer-events: auto; }
+.circuit-top :is(nav, a), .circuit-hud :is(.voice-console, .dc-meter) { pointer-events: auto; }
 
 .circuit-top {
   padding: clamp(1rem, 2.7vw, 2rem);
@@ -81,6 +81,40 @@
 .bench-palette button { background: #162b30e8; border: 1px solid #9ac8bb6b; font-size: 0.85rem; min-height: 2.25rem; }
 .bench-palette button:hover { background: #315a57; }
 .bench-palette span { color: var(--circuit-accent); font-weight: 750; }
+.bench-palette button:disabled { opacity: 0.57; cursor: default; }
+.bench-palette .bench-reset { border-color: #dda57585; color: #ffe0c7; }
+.bench-palette .bench-reset:disabled { opacity: 0.55; cursor: default; }
+.bench-remove { position: relative; }
+.bench-remove summary {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 2.25rem;
+  border: 1px solid #9ac8bb6b;
+  border-radius: 0.62rem;
+  padding: 0.32rem 0.65rem;
+  background: #162b30e8;
+  color: #f0faf5;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.bench-remove summary:hover, .bench-remove[open] summary { background: #315a57; }
+.bench-remove-list {
+  position: absolute;
+  inset-inline-start: 0;
+  top: calc(100% + 0.3rem);
+  display: grid;
+  gap: 0.25rem;
+  width: max-content;
+  min-width: 9rem;
+  max-height: 36svh;
+  overflow: auto;
+  padding: 0.38rem;
+  border: 1px solid #83b2a873;
+  border-radius: 0.65rem;
+  background: #182e34fc;
+}
+.bench-remove-list button { text-align: start; }
 
 .bench-part-tag, .circuit-game .bench-switch-hotspot {
   white-space: nowrap;
@@ -156,6 +190,51 @@
 
 .circuit-inventory span { margin-left: 0.2rem; color: #c4d9d4; font-weight: 500; }
 .circuit-inventory .powered { color: var(--circuit-accent); }
+
+.dc-meter {
+  display: grid;
+  grid-template-columns: minmax(9rem, max-content) minmax(0, 1fr);
+  align-items: center;
+  gap: 0.35rem 0.65rem;
+  box-sizing: border-box;
+  width: min(100%, 43rem);
+  padding: 0.44rem 0.62rem;
+  border-radius: 0.6rem;
+  border: 1px solid #bdc67673;
+  background: #182927f5;
+}
+.dc-meter-heading { display: grid; gap: 0.08rem; color: #d6e4bf; font-size: 0.83rem; }
+.dc-meter-reading, .dc-scene-reading {
+  color: #e3f6ac;
+  font-family: ui-monospace, monospace;
+  line-height: 1.2;
+  font-weight: 750;
+}
+.dc-meter-reading { font-size: 1rem; }
+.dc-scene-reading {
+  display: block;
+  padding: 0.18rem 0.32rem;
+  border-radius: 0.2rem;
+  background: #172922;
+  text-align: center;
+  max-width: 7rem;
+  width: max-content;
+  font-size: 0.72rem;
+}
+.dc-meter-probes { display: flex; gap: 0.28rem; justify-content: flex-end; }
+.circuit-game .dc-probe {
+  display: grid;
+  gap: 0.12rem;
+  background: #263e42;
+  min-height: 2.25rem;
+  text-align: left;
+  font-size: 0.77rem;
+}
+.circuit-game .dc-probe.red { border-color: #e37c73; }
+.circuit-game .dc-probe.black { border-color: #a9c0ca; }
+.circuit-game .dc-probe[aria-pressed='true'] { background: #386355; outline: 2px solid var(--circuit-accent); }
+.dc-probe span { color: #d6ded9; overflow-wrap: anywhere; }
+.dc-meter-hint { margin: 0; grid-column: 1 / -1; color: #d6e4bf; font-size: 0.82rem; }
 
 .voice-console {
   position: relative;
@@ -248,6 +327,8 @@
   .circuit-hud { margin-top: min(32svh, 17rem); }
   .bench-palette { top: 7.05rem; }
   .bench-palette button { padding-inline: 0.36rem; }
-  .orbit-hint { top: 10.4rem; }
+  .orbit-hint { top: 12.5rem; }
+  .dc-meter { grid-template-columns: minmax(0, 1fr) auto; }
+  .circuit-game .dc-probe { padding-inline: 0.35rem; max-width: 6.9rem; }
   .circuit-game :is(.bench-terminal-hotspot, .bench-wire-hotspot) { min-height: 1.37rem; min-width: 1.37rem; }
 }

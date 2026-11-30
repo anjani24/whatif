@@ -1,9 +1,9 @@
-import { Html, OrbitControls, RoundedBox } from '@react-three/drei';
+import { Html, Line, OrbitControls, RoundedBox } from '@react-three/drei';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Component, memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CatmullRomCurve3, DoubleSide, Shape, Vector3, type Group, type PerspectiveCamera, type Vector3Tuple } from 'three';
 import type { View } from './bench';
-import { endName, partName, sameEnd, terminalName, wireColor, wireNumber,
+import { endName, partName, PROBES, sameEnd, terminalName, wireColor, wireNumber,
   type BenchAction, type PlayableBench } from './playableBench';
 import type { Contact, Part, Reading, Wire } from './sandbox';
 import { Workshop } from './Workshop';
@@ -280,6 +280,44 @@ function endpoint(contact: Contact | null, end: number, wireSlot: number, parts:
     y + (postY + 0.046 + (wireSlot % 3) * 0.026) * PART_SCALE, z + postZ * PART_SCALE);
 }
 
+function Multimeter({ bench, display }: { bench: PlayableBench; display: string }) {
+  const meter = bench.meter;
+  if (!meter) return null;
+  return (
+    <>
+      <group name="DC multimeter" position={[0, 0.16, -2.075]}>
+        <RoundedBox args={[1.14, 0.32, 0.58]} radius={0.055} castShadow>
+          <meshStandardMaterial color="#d39e40" roughness={0.55} />
+        </RoundedBox>
+        <RoundedBox position={[0, 0.157, 0.018]} args={[0.96, 0.045, 0.48]} radius={0.02}>
+          <meshStandardMaterial color="#314241" roughness={0.6} />
+        </RoundedBox>
+        <Html center position={[0, 0.245, -0.10]} zIndexRange={[24, 20]} pointerEvents="none">
+          <span className="dc-scene-reading">{display}</span>
+        </Html>
+      </group>
+      {PROBES.map((probe, index) => {
+        const contact = meter[probe];
+        if (!contact) return null;
+        const tip = endpoint(contact, 0, 0, bench.circuit.parts);
+        const x = index ? 0.29 : -0.29;
+        const color = index ? '#668290' : '#ef6558';
+        return (
+          <group key={probe}>
+            <Line points={[[x, 0.27, -1.8], [x, 0.14, -1.64],
+              [tip.x, 0.14, tip.z - 0.24 + index * 0.05], tip]}
+              color={color} lineWidth={2.5} />
+            <mesh position={[tip.x + (index ? 0.045 : -0.045), tip.y + 0.026, tip.z]}>
+              <sphereGeometry args={[0.041, 12, 8]} />
+              <meshStandardMaterial color={color} emissive={color} emissiveIntensity={0.35} />
+            </mesh>
+          </group>
+        );
+      })}
+    </>
+  );
+}
+
 const Cable = memo(function Cable({ wire, slot, bench, dispatch }: {
   wire: Wire; slot: number; bench: PlayableBench; dispatch: (action: BenchAction) => void;
 }) {
@@ -345,8 +383,8 @@ class CanvasBoundary extends Component<{ children: ReactNode }, { failed: boolea
   render() { return this.state.failed ? <Fallback /> : this.props.children; }
 }
 
-export function BenchScene({ bench, readings, dispatch }: {
-  bench: PlayableBench; readings: ReadonlyMap<string, Reading>; dispatch: (action: BenchAction) => void;
+export function BenchScene({ bench, readings, meterDisplay, dispatch }: {
+  bench: PlayableBench; readings: ReadonlyMap<string, Reading>; meterDisplay: string; dispatch: (action: BenchAction) => void;
 }) {
   const [lost, setLost] = useState(false);
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -363,10 +401,11 @@ export function BenchScene({ bench, readings, dispatch }: {
             <Workshop />
             {bench.circuit.parts.map((part, slot) => (
               <Fixture key={part.id} part={part} slot={slot} powered={readings.get(part.id)?.state === 'powered'}
-                selecting={Boolean(bench.selected)} reduceMotion={reduceMotion} dispatch={dispatch} />
+                selecting={Boolean(bench.selected || bench.meter?.selected)} reduceMotion={reduceMotion} dispatch={dispatch} />
             ))}
             {bench.circuit.wires.map((wire, slot) =>
               <Cable key={wire.id} wire={wire} slot={slot} bench={bench} dispatch={dispatch} />)}
+            <Multimeter bench={bench} display={meterDisplay} />
           </Canvas>
         )}
       </CanvasBoundary>
