@@ -14,6 +14,55 @@ on separate circuits, the display says **No shared reference**.
 ## Start without credentials
 
 ```sh
+docker compose up --build
+```
+
+Open http://localhost:3000. The gateway is the only service exposed on the host.
+It serves the lobby and routes each lab module to its own internal service:
+
+| Service | Page | Source |
+| --- | --- | --- |
+| `gateway` | `/` | `src/labs/` and `src/main.tsx` |
+| `circuit` | `/circuit/` | `src/circuit/` |
+| `chemistry` | `/chemistry/` | `src/chemistry/` |
+| `physics` | `/physics/` | `src/App.tsx` and `src/simulation/` |
+| `junior` | `/junior/` | `src/junior/` |
+
+The gateway loads the selected lab in the same page, keeping the microphone
+session active when switching labs. Each lab image provides a separate
+`lab.js` entry and `lab.css` at its own `/module/` endpoint. Lab components
+receive navigation and voice controls from the lobby using
+`src/labs/contract.ts`. The Chemistry service opens the starter bench with an
+option to switch to the pH indicator experiment. Its entry is
+`src/chemistry/ChemistryWorkshop.tsx`. Rebuild it with `docker compose up --build -d chemistry`.
+
+On the Circuit Bench, click a component name to inspect its live readings.
+Toggle **Current**, **Voltage**, or **Connections** to add readings and warning
+markers to the scene. Try the same controls by saying “Hey WhatIf, inspect Fan 1,”
+“Show current,” or “Hide overlays.” Open **Bench tools** for quick access to parts
+or use **Tool shelf** to visit the 3D shelf.
+
+The bench includes LEDs, resistor presets, and adjustable battery voltage.
+Select a battery or resistor in the inspector to change its setting, or say
+“Set Battery 1 to four volts” or “Set Resistor 1 to 220 ohms.” For specific wiring,
+say “Connect wire 1 end A to LED 1 anode.” LED and bulb behavior uses a simplified
+steady-state model.
+
+Open **Challenges** for five circuit design and troubleshooting exercises. Use
+“Start challenge two,” “Read the goal,” “Give me a hint,” “Check my work,” “Read my
+score,” or “Return to free play.” For the fault diagnosis, use “Record reading”
+before repairing the circuit. Each challenge offers 60 objective points, 25
+design points, and 15 hint points. Hints cost 5 points each. Passing best scores
+are stored in the browser, up to 500. Returning to free play restores the bench
+you had before starting the challenges.
+During a challenge, Gemini can inspect the bench and explain concepts. Only the
+student can edit or score a challenge. Use a precise voice command for each
+connection, setting, or switch, or use the existing cursor and typed controls.
+
+For local development with hot reloading, stop Compose before using the same
+port with Vite:
+
+```sh
 npm ci
 npm run dev
 ```
@@ -22,12 +71,31 @@ Open http://localhost:3000. The circuit simulator, cursor controls and supported
 commands work without a backend or `.env` file. Basic voice uses the browser's speech
 recognition where available. Browser recognition may use the browser vendor's service.
 
+The lobby links to Circuit Bench, Physics Lab, Chemistry Lab, and Kids Lab. Enable
+hands-free once to navigate across all pages. Try “Hey WhatIf, open Physics Lab” or
+“Hey WhatIf, go home.” Use the voice panel to turn the microphone off from any page.
+
+Choose **Tool shelf** or type “Take me to the shelf.” Click a tool or its label to
+add a copy to your bench. **Back to bench** restores your camera view.
+
+For hands-free commands, choose **Enable hands-free** and allow microphone access.
+The browser may download an on-device English speech pack. Say “Hey WhatIf, add a
+bulb,” or say “Hey WhatIf” and follow with a command within a few seconds. Use
+**Turn mic off** to end listening. Hands-free requires a browser with on-device
+recognition. In Basic voice mode, wake recognition and commands stay on the device.
+
 ```sh
 node --test tests/*.test.ts
 npm run build
 ```
 
 ## Optional Gemini Live
+
+The default Compose stack runs without the voice service. To run the optional
+gateway container, use `docker compose --profile voice up --build`. To connect
+it to Google Cloud, supply a project and mount server-side ADC as a read-only
+file using a local Compose override with `GOOGLE_APPLICATION_CREDENTIALS`
+pointing to the container path.
 
 Use a Google Cloud project with Vertex AI access to the configured Live model and
 Application Default Credentials (ADC) authorized to use that project. Keep credentials
@@ -43,9 +111,15 @@ export GOOGLE_CLOUD_PROJECT="your-project-id"
 uvicorn server.live:app --host 127.0.0.1 --port 8000 --ws-max-size 65536
 ```
 
-Keep Vite running on port 3000. Choose **Gemini Live**, press **Speak**, and press
-**Stop** after the command. In this mode, mic audio is sent to Google. If the gateway
-is unavailable, choose **Basic voice** or use the typed and cursor controls.
+Keep Vite running on port 3000. Choose **Gemini Live** in the speech panel on the
+lobby, Physics, Chemistry, or Kids page; Circuit Bench has its own Gemini Live
+controls. Press **Speak**, then pause when you finish. Try “Open the pH indicator,”
+“Add oxygen with nitrogen,” “Open the counting station,” or “Read my stars.” Gemini
+can inspect and control supported actions in each lab. In this mode, mic audio is
+sent to Google. If the gateway is unavailable, choose **Basic voice** or use the
+typed and cursor controls.
+When hands-free is enabled in Gemini Live, only the command text after the wake
+phrase is sent to the gateway. Hands-free uses the browser's English speech pack.
 The gateway defaults to `us-central1` and `gemini-3.8-live`; see `.env.example`
 for the optional shell variables. The gateway can also serve an existing production
 build in `dist/` on the same origin.

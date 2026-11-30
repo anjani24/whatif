@@ -31,14 +31,22 @@ class FakeLiveSession:
         self.messages = asyncio.Queue()
         self.audio = []
         self.results = []
+        self.inputs = []
+        self.turn_text = None
 
     async def send_realtime_input(self, **kwargs):
+        self.inputs.extend(kwargs.items())
+        if "activity_start" in kwargs:
+            self.turn_text = None
+        if "text" in kwargs:
+            self.turn_text = kwargs["text"]
         if "audio" in kwargs:
             self.audio.append(kwargs["audio"])
         if "activity_end" in kwargs:
-            await self.messages.put(server_message(server_content=transcript(
-                input_transcription=SimpleNamespace(text="Wire two का loose end जोड़ो"),
-            )))
+            if self.turn_text is None:
+                await self.messages.put(server_message(server_content=transcript(
+                    input_transcription=SimpleNamespace(text="Wire two का loose end जोड़ो"),
+                )))
             await self.messages.put(server_message(tool_call=SimpleNamespace(function_calls=[
                 SimpleNamespace(id="call-1", name="inspect_bench", args={}),
             ])))
@@ -125,8 +133,34 @@ class GatewayTests(unittest.TestCase):
 
     def test_bench_tools_wait_for_their_results(self):
         declarations = live.tool_config()[0].function_declarations
-        self.assertEqual([item.name for item in declarations], ["inspect_bench", "edit_bench"])
+        self.assertEqual({item.name for item in declarations}, {"inspect_bench", "edit_bench", "challenge_control"})
         self.assertTrue(all(item.behavior == "BLOCKING" for item in declarations))
+
+    def test_wake_command_enters_a_finished_text_turn_without_audio(self):
+        session = FakeLiveSession()
+
+        @asynccontextmanager
+        async def mock_session(_):
+            yield session
+
+        with patch.dict(os.environ, {"GOOGLE_CLOUD_PROJECT": "temporary-test"}), \
+                patch.object(live, "open_session", mock_session), TestClient(live.app) as client:
+            with client.websocket_connect("/api/live/ws", headers=self.origin) as ws:
+                self.assertEqual(ws.receive_json(), {"type": "ready"})
+                ws.send_json({"type": "text", "text": "एक बल्ब जोड़ो"})
+                inspect = ws.receive_json()
+                self.assertEqual(inspect["name"], "inspect_bench")
+                ws.send_json({"type": "tool_result", "id": inspect["id"], "result": {"status": "ok", "snapshot": {"revision": 0}}})
+                edit = ws.receive_json()
+                self.assertEqual(edit["name"], "edit_bench")
+                self.assertEqual(edit["args"]["revision"], 0)
+                ws.send_json({"type": "tool_result", "id": edit["id"], "result": {"status": "ok", "snapshot": {"revision": 1}}})
+                self.assertEqual(ws.receive_json()["type"], "reply")
+                ws.receive_bytes()
+                self.assertEqual(ws.receive_json(), {"type": "turn_done"})
+        self.assertEqual([key for key, _ in session.inputs], ["activity_start", "text", "activity_end"])
+        self.assertEqual(session.inputs[1][1], "एक बल्ब जोड़ो")
+        self.assertEqual(session.audio, [])
 
 
 if __name__ == "__main__":

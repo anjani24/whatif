@@ -1,8 +1,11 @@
 node_modules/
 dist/
+dist-lab/
+dist-runtime/
 .DS_Store
 .env
 .env.*
 !.env.example
+docker-compose.override.yml
 .venv/
 __pycache__/

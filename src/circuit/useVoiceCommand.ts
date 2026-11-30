@@ -1,20 +1,34 @@
 import { useEffect, useRef, useState } from 'react';
 
 type Transcript = { isFinal: boolean; 0?: { transcript: string } };
-type BrowserRecognition = {
+export type BrowserRecognition = {
   lang: string;
   continuous: boolean;
   interimResults: boolean;
+  processLocally?: boolean;
+  onstart?: (() => void) | null;
   onresult: ((event: { resultIndex: number; results: ArrayLike<Transcript> }) => void) | null;
   onerror: ((event: { error: string }) => void) | null;
   onend: (() => void) | null;
+  onspeechend?: (() => void) | null;
+  stop?: () => void;
   start: () => void;
   abort: () => void;
 };
-type VoiceWindow = Window & {
-  SpeechRecognition?: new () => BrowserRecognition;
-  webkitSpeechRecognition?: new () => BrowserRecognition;
+type LocalOptions = { langs: string[]; processLocally: true };
+type RecognitionConstructor = {
+  new (): BrowserRecognition;
+  available?: (options: LocalOptions) => Promise<'available' | 'downloading' | 'downloadable' | 'unavailable'>;
+  install?: (options: LocalOptions) => Promise<boolean>;
 };
+
+export function browserRecognition() {
+  const voiceWindow = window as Window & {
+    SpeechRecognition?: RecognitionConstructor;
+    webkitSpeechRecognition?: RecognitionConstructor;
+  };
+  return voiceWindow.SpeechRecognition ?? voiceWindow.webkitSpeechRecognition;
+}
 
 const errorMessages: Record<string, string> = {
   'not-allowed': 'Microphone access was denied. Allow it in your browser or type a command.',
@@ -28,13 +42,12 @@ export function useVoiceCommand(onCommand: (transcript: string) => void) {
   const [listening, setListening] = useState(false);
   const [voiceMessage, setVoiceMessage] = useState('');
   const recognitionRef = useRef<BrowserRecognition | null>(null);
-  const recognitionWindow = window as VoiceWindow;
-  const Recognition = recognitionWindow.SpeechRecognition ?? recognitionWindow.webkitSpeechRecognition;
+  const Recognition = browserRecognition();
 
   useEffect(() => () => {
     const recognition = recognitionRef.current;
     if (!recognition) return;
-    recognition.onend = recognition.onerror = recognition.onresult = null;
+    recognition.onend = recognition.onerror = recognition.onresult = recognition.onspeechend = null;
     recognition.abort();
     recognitionRef.current = null;
   }, []);
@@ -53,6 +66,9 @@ export function useVoiceCommand(onCommand: (transcript: string) => void) {
     recognition.lang = 'en-IN';
     recognition.continuous = false;
     recognition.interimResults = true;
+    recognition.onspeechend = () => {
+      try { recognition.stop?.(); } catch { /* The browser may already be ending the turn. */ }
+    };
     recognition.onresult = ({ resultIndex, results }) => {
       const result = results[resultIndex];
       const transcript = result?.[0]?.transcript.trim();

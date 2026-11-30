@@ -31,6 +31,61 @@
 }
 
 .circuit-top :is(nav, a), .circuit-hud :is(.voice-console, .dc-meter) { pointer-events: auto; }
+.circuit-top .shelf-destination { pointer-events: auto; cursor: pointer; }
+.circuit-top-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.35rem; }
+.circuit-top .challenge-toggle { pointer-events: auto; border-color: #d2b97a75; color: #ffe7ac; }
+.circuit-game:has(.shelf-tool) .bench-palette { display: none; }
+.shelf-labels { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+.circuit-game .shelf-tool {
+  pointer-events: auto;
+  min-width: 4.1rem;
+  min-height: 2rem;
+  border: 1px solid #b7d5c560;
+  border-radius: 0.75rem;
+  background: #162525f5;
+  color: #eaf5ec;
+  font: inherit;
+  font-size: clamp(0.68rem, 1.3vw, 0.88rem);
+  cursor: pointer;
+  padding: 0.22rem 0.38rem;
+}
+.circuit-game .shelf-tool:hover, .circuit-game .shelf-tool:focus-visible { background: #304945; outline: 2px solid #b8ecd8; }
+.shelf-tool:disabled { opacity: 0.65; cursor: default; }
+
+.wake-controls {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.58rem;
+  padding: 0.4rem 0.55rem;
+  border: 1px solid #86aaa156;
+  border-radius: 0.58rem;
+  background: #111f24;
+}
+.wake-wave { display: flex; height: 1.35rem; align-items: center; gap: 0.15rem; color: #a3b1af; }
+.wake-wave i { width: 0.15rem; height: 42%; border-radius: 1rem; background: currentColor; }
+.wake-wave i:is(:first-child, :last-child) { height: 24%; }
+.wake-wave i:nth-child(3) { height: 75%; }
+.wake-controls[data-phase='waiting'] .wake-wave { color: #e5c27d; }
+.wake-controls:is([data-phase='listening'], [data-phase='applying']) .wake-wave { color: var(--circuit-accent); }
+@media (prefers-reduced-motion: no-preference) {
+  .wake-controls[data-phase='listening'] .wake-wave i { animation: bench-wave 650ms ease-in-out infinite alternate; }
+  .wake-controls[data-phase='listening'] .wake-wave i:nth-child(2n) { animation-delay: -220ms; }
+  @keyframes bench-wave { from { transform: scaleY(0.65); } to { transform: scaleY(1.3); } }
+}
+.wake-status { display: grid; gap: 0.09rem; }
+.wake-status strong { font-size: 0.86rem; }
+.wake-status small { color: #c5d8d2; line-height: 1.24; }
+.circuit-game .wake-toggle {
+  min-height: 2rem;
+  padding-inline: 0.55rem;
+  border-color: #8bcaba7c;
+  background: #263f43;
+  color: #edfcf7;
+  font-size: 0.8rem;
+}
+.circuit-game .wake-toggle:hover:not(:disabled) { background: #315d58; }
+.circuit-game .wake-toggle:disabled { opacity: 0.62; cursor: default; }
 
 .circuit-top {
   padding: clamp(1rem, 2.7vw, 2rem);
@@ -43,6 +98,7 @@
 .circuit-title p { margin: 0; font-size: clamp(1.45rem, 3.4vw, 2.15rem); font-weight: 780; letter-spacing: -0.055em; }
 .circuit-title h1 { margin: 0.12rem 0 0; font-size: 1rem; font-weight: 570; letter-spacing: 0.025em; }
 .circuit-top-controls { display: flex; align-items: flex-end; flex-direction: column; gap: 0.5rem; }
+.circuit-lab-links { display: flex; flex-wrap: wrap; gap: 0.35rem; }
 
 .circuit-views {
   display: flex;
@@ -76,16 +132,16 @@
   flex-wrap: wrap;
   gap: 0.26rem;
   max-width: calc(100% - 2rem);
+  z-index: 2;
 }
 
 .bench-palette button { background: #162b30e8; border: 1px solid #9ac8bb6b; font-size: 0.85rem; min-height: 2.25rem; }
 .bench-palette button:hover { background: #315a57; }
-.bench-palette span { color: var(--circuit-accent); font-weight: 750; }
 .bench-palette button:disabled { opacity: 0.57; cursor: default; }
 .bench-palette .bench-reset { border-color: #dda57585; color: #ffe0c7; }
 .bench-palette .bench-reset:disabled { opacity: 0.55; cursor: default; }
-.bench-remove { position: relative; }
-.bench-remove summary {
+:is(.bench-remove, .bench-tool-drawer) { position: relative; }
+:is(.bench-remove, .bench-tool-drawer) summary {
   display: flex;
   align-items: center;
   box-sizing: border-box;
@@ -99,6 +155,55 @@
   cursor: pointer;
 }
 .bench-remove summary:hover, .bench-remove[open] summary { background: #315a57; }
+.bench-tool-drawer summary {
+  gap: 0.54rem;
+  padding-inline: 0.72rem;
+  border-color: #b7ded36e;
+  background: #1a2a2fee;
+  font-weight: 700;
+}
+.bench-tool-drawer summary:is(:hover, :focus-visible), .bench-tool-drawer[open] summary { background: #2c4948; }
+.shelf-grid-icon {
+  width: 0.32rem; height: 0.32rem; margin: 0 0.41rem 0.41rem 0;
+  border-radius: 1px; background: var(--circuit-accent);
+  box-shadow: 0.41rem 0, 0 0.41rem, 0.41rem 0.41rem; color: var(--circuit-accent);
+}
+.bench-tool-tray {
+  position: absolute;
+  top: calc(100% + 0.45rem);
+  inset-inline-start: 0;
+  width: min(18.5rem, calc(100vw - 2rem));
+  box-sizing: border-box;
+  padding: 0.62rem;
+  border: 1px solid #a7d4bf55;
+  border-radius: 1rem;
+  background: #142428fa;
+  box-shadow: 0 0.7rem 2.4rem #080d11a0;
+}
+.bench-tool-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.35rem; }
+.bench-palette .bench-tool-grid button {
+  display: grid; justify-items: center; align-content: center; gap: 0.43rem;
+  min-height: 4.5rem; padding: 0.38rem 0.14rem;
+  border-color: #b7d5c32f; border-radius: 0.64rem;
+  background: #21353c; font-weight: 650;
+}
+.bench-palette .bench-tool-grid button:hover:not(:disabled) { border-color: #ace2ce; background: #2b484b; }
+.bench-tool-tray p { margin: 0.64rem 0.12rem 0.13rem; color: #bbd1cb; font-size: 0.79rem; }
+.bench-tool-tray q { color: #e0faf0; }
+.tool-symbol { display: block; position: relative; width: 1.22rem; height: 1.22rem; color: #99e0cc; box-sizing: border-box; }
+.tool-symbol[data-tool='battery'] { border: 2px solid; border-radius: 0.2rem; width: 1.12rem; height: 0.75rem; margin-block: 0.23rem; }
+.tool-symbol[data-tool='battery']::after { content: ''; position: absolute; left: 100%; top: 24%; width: 0.2rem; height: 52%; background: currentColor; }
+.tool-symbol[data-tool='bulb'] { border: 2px solid; border-radius: 50%; width: 0.92rem; height: 0.92rem; margin-bottom: 0.3rem; color: #f0ca88; }
+.tool-symbol[data-tool='bulb']::after { content: ''; position: absolute; top: 100%; left: 24%; width: 52%; height: 0.3rem; border-bottom: 2px solid; }
+.tool-symbol[data-tool='fan'] { border: 2px solid; border-radius: 50%; background: conic-gradient(from 20deg, transparent 15%, currentColor 15% 32%, transparent 32% 49%, currentColor 49% 66%, transparent 66% 83%, currentColor 83%); }
+.tool-symbol[data-tool='switch'] { border-bottom: 2px solid; width: 1.22rem; }
+.tool-symbol[data-tool='switch']::after { content: ''; position: absolute; width: 90%; height: 2px; background: currentColor; left: 0; bottom: 5px; transform: rotate(-32deg); }
+.tool-symbol[data-tool='wire'] { border: 2px solid; border-radius: 50%; box-shadow: inset 0 0 0 2px #21353c, inset 0 0 0 3px currentColor; }
+.tool-symbol[data-tool='multimeter'] { border: 2px solid; border-radius: 0.19rem; width: 0.94rem; color: #f0ca88; }
+.tool-symbol[data-tool='multimeter']::after { content: ''; position: absolute; inset: 0.14rem 0.12rem 0.52rem; background: currentColor; }
+.tool-symbol[data-tool='resistor'] { width: 1.23rem; height: 0.62rem; margin-block: 0.3rem; border: 2px solid; border-radius: 0.24rem; background: repeating-linear-gradient(90deg, transparent 0 2px, currentColor 2px 3px, transparent 3px 5px); }
+.tool-symbol[data-tool='led'] { width: 0.8rem; height: 0.78rem; margin-bottom: 0.44rem; border: 2px solid; border-radius: 0.55rem 0.55rem 0.16rem 0.16rem; }
+.tool-symbol[data-tool='led']::after { content: ''; position: absolute; top: 100%; left: 0.1rem; right: 0.1rem; height: 0.36rem; border-inline: 1px solid; }
 .bench-remove-list {
   position: absolute;
   inset-inline-start: 0;
@@ -116,7 +221,7 @@
 }
 .bench-remove-list button { text-align: start; }
 
-.bench-part-tag, .circuit-game .bench-switch-hotspot {
+.circuit-game :is(.bench-part-tag, .bench-switch-hotspot) {
   white-space: nowrap;
   padding: 0.19rem 0.4rem;
   border-radius: 0.3rem;
@@ -127,10 +232,83 @@
   font-weight: 650;
 }
 
-.circuit-game .bench-switch-hotspot {
+.circuit-game :is(.bench-part-tag, .bench-switch-hotspot) {
   pointer-events: auto;
   min-height: 1.75rem;
 }
+.bench-model-label { position: relative; }
+.bench-model-actions { display: flex; gap: 0.2rem; }
+.circuit-game .bench-part-tag[aria-pressed='true'] { border-color: #ffe2a2; color: #fff0cd; }
+.circuit-game .bench-part-tag:hover { background: #315d58; }
+.bench-reading-chips { display: flex; flex-wrap: wrap; gap: 0.16rem; position: absolute; bottom: calc(100% + 0.2rem); left: 50%; transform: translateX(-50%); width: max-content; max-width: 9rem; justify-content: center; pointer-events: none; }
+.bench-reading-chips > span {
+  white-space: nowrap; padding: 0.1rem 0.32rem; border: 1px solid #c1d5d574;
+  border-radius: 0.42rem; background: #13242ef2; color: #e0f1ff; font: 650 0.71rem system-ui;
+}
+.bench-reading-chips .bench-flow-chip { color: #93f0d7; border-color: #80e5cc8e; }
+.bench-flow-chip b { font-size: 0.83rem; line-height: 0; }
+.bench-reading-chips .bench-warning-chip { color: #ffeabd; border-color: #eac075c9; background: #3a2920f5; }
+.circuit-game .bench-wire-hotspot[data-loose] { display: flex; gap: 0.18rem; outline: 1px solid #f2c580; color: #ffe4b4; }
+.circuit-game .bench-wire-hotspot[data-loose][aria-pressed='true'] { color: #16352e; }
+.bench-overlays {
+  position: absolute; z-index: 1; top: clamp(4.3rem, 8.3vw, 6.6rem); left: 50%; transform: translateX(-50%);
+  display: flex; gap: 0.2rem; width: max-content; max-width: calc(100% - 2rem);
+  border: 1px solid #b7d5c342; border-radius: 0.88rem; padding: 0.22rem; background: #15252bed;
+}
+.circuit-game .bench-overlays button { min-height: 2rem; padding: 0.3rem 0.54rem; font-size: 0.83rem; background: transparent; }
+.circuit-game .bench-overlays button:hover { background: #2b4749; }
+.circuit-game .bench-overlays button[aria-pressed='true'] { background: #a9ebd6; color: #173931; font-weight: 750; }
+.bench-inspector {
+  position: absolute; z-index: 1; bottom: 1rem; right: clamp(1rem, 2.7vw, 2rem);
+  box-sizing: border-box; width: min(15rem, calc(100% - 2rem)); padding: 0.85rem;
+  border: 1px solid #b8dcd35a; border-radius: 0.96rem;
+  background: #14242cf5; box-shadow: 0 0.6rem 1.8rem #0e15196a;
+}
+.bench-inspector-header { display: flex; justify-content: space-between; align-items: start; gap: 0.4rem; }
+.bench-inspector-header p { margin: 0 0 0.22rem; color: #a5d0c7; font-size: 0.8rem; }
+.bench-inspector-header h2 { font-size: 1.26rem; }
+.circuit-game .bench-inspector-header button { padding: 0 0.42rem; min-height: 1.75rem; background: #2b3c46; }
+.bench-inspector dl { margin: 0.7rem 0 0; }
+.bench-inspector dl div { display: grid; grid-template-columns: auto 1fr; gap: 0.4rem; padding: 0.45rem 0; border-top: 1px solid #b0c9c329; font-size: 0.86rem; }
+.bench-inspector dt { color: #b9d0cb; }
+.bench-inspector dd { margin: 0; text-align: right; font-weight: 670; font-variant-numeric: tabular-nums; }
+.circuit-game .inspector-switch { width: 100%; min-height: 2rem; background: #314b51; color: #e9fff5; margin-top: 0.4rem; }
+.inspector-setting { display: flex; align-items: center; justify-content: space-between; gap: 0.45rem; margin-top: 0.45rem; color: #b9d0cb; font-size: 0.86rem; }
+.inspector-setting select { min-height: 2rem; padding: 0.25rem; background: #1e343f; }
+
+.challenge-panel {
+  position: absolute; z-index: 3; inset: 11rem clamp(1rem, 2.7vw, 2rem) auto auto;
+  width: min(19rem, calc(100% - 2rem)); max-height: min(64svh, 37rem); overflow: auto;
+  box-sizing: border-box; padding: 0.9rem; border: 1px solid #b5dcd25d; border-radius: 1.05rem;
+  background: #14242cf7; box-shadow: 0 0.8rem 2.7rem #080f16a8;
+}
+.challenge-panel header { display: flex; justify-content: space-between; align-items: flex-start; gap: 0.4rem; }
+.challenge-panel header p { margin: 0 0 0.24rem; color: #e6c785; font-size: 0.8rem; }
+.challenge-panel header h2 { font-size: 1.24rem; }
+.circuit-game .challenge-panel button { min-height: 2rem; border-color: #a3c5bc50; padding: 0.36rem 0.55rem; background: #223b45; color: #edfaf6; font-size: 0.81rem; }
+.circuit-game .challenge-panel button:hover:not(:disabled) { background: #345455; }
+.circuit-game .challenge-panel button:disabled { opacity: 0.5; cursor: default; }
+.circuit-game .challenge-panel .challenge-close { padding-inline: 0.52rem; }
+.challenge-total { display: grid; gap: 0.3rem; grid-template-columns: 1fr auto; margin-top: 0.8rem; font-size: 0.86rem; color: #cbe2dc; }
+.challenge-total output { color: #aaf2d7; font-weight: 720; }
+.challenge-total progress { grid-column: 1 / -1; width: 100%; height: 0.5rem; accent-color: #aaf2d7; }
+.challenge-panel p { line-height: 1.38; }
+.challenge-goal, .challenge-design, .challenge-hint, .challenge-voice { margin: 0.7rem 0 0; }
+.challenge-goal { color: #f4fbf8; font-size: 0.93rem; }
+.challenge-design, .challenge-voice { color: #c1dcd4; font-size: 0.8rem; }
+.challenge-hint { padding: 0.48rem; border-radius: 0.43rem; background: #3b3528; color: #ffe6ab; font-size: 0.82rem; }
+.challenge-list { display: grid; gap: 0.32rem; margin: 0.9rem 0 0; padding-inline-start: 1.2rem; color: #aedacf; }
+.circuit-game .challenge-list button { width: 100%; display: flex; align-items: center; justify-content: space-between; text-align: left; gap: 0.35rem; }
+.challenge-list small { white-space: nowrap; color: #a9e5d0; }
+.challenge-actions { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: 0.75rem; }
+.circuit-game .challenge-panel .challenge-primary { background: #a9ebd6; color: #173931; font-weight: 750; }
+.circuit-game .challenge-panel .challenge-primary:hover { background: #c5f7e7; }
+.challenge-result { display: grid; grid-template-columns: 1fr auto; gap: 0.22rem; margin-top: 0.7rem; padding: 0.5rem; border: 1px solid #bd9d5b8a; border-radius: 0.52rem; font-size: 0.82rem; }
+.challenge-result[data-passed='true'] { border-color: #8ee5b8bb; background: #22453e; }
+.challenge-result :is(p, small) { grid-column: 1 / -1; margin: 0; }
+.challenge-result small { color: #cae5dd; }
+.circuit-game .circuit-inventory button { pointer-events: auto; min-height: auto; border: 0; padding: 0; background: transparent; font-size: inherit; font-weight: inherit; }
+.circuit-inventory button:hover, .circuit-inventory button[aria-pressed='true'] { color: #ffe2a2; }
 .bench-switch-hotspot span { color: #ffcf97; margin-left: 0.2rem; }
 .bench-switch-hotspot[aria-pressed='true'] span { color: var(--circuit-accent); }
 
@@ -249,6 +427,7 @@
 
 .voice-caption { display: grid; gap: 0.16rem; text-align: center; margin: 0.02rem 0 0.6rem; overflow-wrap: anywhere; }
 .voice-modes { display: flex; justify-content: center; gap: 0.28rem; margin-bottom: 0.38rem; }
+.challenge-tutor-note { margin: 0.2rem 0 0.45rem; color: #ffe1a1; font-size: 0.83rem; text-align: center; }
 .circuit-game .voice-modes button {
   background: transparent;
   padding: 0.22rem 0.55rem;
@@ -320,14 +499,25 @@
 
 .cricket-return { display: inline-block; margin: 0.8rem 1.25rem 0; }
 
+@media (max-width: 74rem) {
+  .bench-inspector { position: relative; bottom: auto; right: auto; width: min(29rem, calc(100% - 2rem)); margin: min(43svh, 23rem) auto 0; }
+  .circuit-game:has(.bench-inspector) > .circuit-hud { margin-top: 0; }
+}
+
 @media (max-width: 37rem) {
-  .circuit-top { gap: 0.35rem; flex-wrap: wrap; }
-  .circuit-top-controls { align-items: flex-start; }
+  .circuit-game { justify-content: flex-start; }
+  .bench-scene { bottom: auto; height: clamp(34rem, 76svh, 44rem); }
+  .circuit-top { gap: 0.35rem; padding-bottom: 0.5rem; align-items: flex-start; }
+  .circuit-top-controls { min-width: 0; align-items: flex-end; }
+  .circuit-lab-links { justify-content: flex-end; }
   .circuit-views button { padding-inline: 0.47rem; }
   .circuit-hud { margin-top: min(32svh, 17rem); }
-  .bench-palette { top: 7.05rem; }
+  .bench-palette { position: relative; inset: auto; align-self: flex-start; margin: 0.25rem 1rem; }
   .bench-palette button { padding-inline: 0.36rem; }
-  .orbit-hint { top: 12.5rem; }
+  .bench-overlays { position: relative; inset: auto; transform: none; align-self: center; margin: 0.25rem 1rem; }
+  .bench-inspector { margin-top: clamp(10rem, 27svh, 15rem); }
+  .challenge-panel { position: relative; inset: auto; align-self: center; max-height: none; width: calc(100% - 2rem); margin: 0.5rem 0 0; }
+  .orbit-hint { top: auto; margin-top: 0.32rem; position: relative; }
   .dc-meter { grid-template-columns: minmax(0, 1fr) auto; }
   .circuit-game .dc-probe { padding-inline: 0.35rem; max-width: 6.9rem; }
   .circuit-game :is(.bench-terminal-hotspot, .bench-wire-hotspot) { min-height: 1.37rem; min-width: 1.37rem; }

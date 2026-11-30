@@ -1,16 +1,21 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { VIEWS } from './bench';
-import { editBench, endName, NEW_BENCH, partName, sameEnd, terminalName, wireNumber, wireColor, PART_NAMES, PROBES, readMeter,
-  type BenchAction, type ItemKind, type PlayableBench } from './playableBench';
-import { solveCircuit, type Part, type Reading } from './sandbox';
+import { editBench, endName, partName, sameEnd, terminalName, wireNumber, wireColor, PART_NAMES, PROBES, readMeter,
+  BENCH_ITEMS, OVERLAY_LAYERS, OVERLAY_NAMES, type BenchAction, type PlayableBench } from './playableBench';
+import { BATTERY_RANGE, RESISTOR_PRESETS, batteryVoltage, solveCircuit, type Part, type Reading } from './sandbox';
 import { useVoiceCommand } from './useVoiceCommand';
 import { useGeminiLive } from './useGeminiLive';
+import type { LabPageProps } from '../labs/contract';
 import { applyLiveEdit, liveSnapshot } from './liveActions';
+import { currentText, flowDirection, voltageText } from './inspection';
+import { CHALLENGES, challengeToolAction, parseChallengeCommand, type ChallengeAction } from './challenges';
+import { SCORE_STORAGE, controlChallenge, createBenchSession, readChallengeScores, updateBenchSession } from './challengeSession';
+import { ChallengesPanel } from './ChallengesPanel';
 import './circuit.css';
 
 const BenchScene = lazy(() => import('./BenchScene').then(({ BenchScene }) => ({ default: BenchScene })));
 const labels = { pov: 'POV', overhead: 'Overhead', orbit: 'Orbit' } as const;
-const pieces: ItemKind[] = ['battery', 'bulb', 'fan', 'switch', 'wire'];
+const readCircuit = /^read (?:the )?(meter|inspector|readings?)[.!?]*$/i;
 const terminals = [0, 1] as const;
 const commands = {
   add: 'Add a battery, a bulb, a fan, and two wires.',
@@ -20,15 +25,78 @@ const commands = {
   remove: 'Remove bulb one.',
   measure: 'Measure voltage across Battery 1.',
   overhead: 'Show me from above.',
+  shelf: 'Take me to the shelf.',
+  current: 'Show current.',
+  inspect: 'Inspect Fan 1.',
+  partSettings: 'Set Battery 1 to four volts.',
+  wireEnd: 'Connect wire 1 end A to LED 1 anode.',
+  readings: 'Read the meter.',
+  challenges: 'Show challenges.',
+  lobby: 'Go home.',
   reset: 'Reset the bench.',
 };
 
 function readingLabel(part: Part, reading: Reading | undefined) {
   if (reading?.state === 'short-protected') return 'Protected';
+  if (reading?.state === 'overloaded') return 'Overloaded';
   if (part.kind === 'battery') return reading?.state === 'supplying' ? 'Supplying' : reading?.state === 'receiving' ? 'Receiving current' : 'Ready';
   if (part.kind === 'switch') return part.closed ? 'Closed' : 'Open';
   if (reading?.state !== 'powered') return 'Off';
+  if (part.kind === 'resistor') return 'Conducting';
   return part.kind === 'fan' ? 'Spinning' : 'On';
+}
+
+function sayCircuitMessage(message: string) {
+  if (typeof SpeechSynthesisUtterance === 'undefined' || !window.speechSynthesis) return;
+  window.speechSynthesis.cancel();
+  const prompt = new SpeechSynthesisUtterance(message);
+  prompt.lang = 'en-US';
+  prompt.voice = window.speechSynthesis.getVoices().find(({ localService, lang }) => localService && lang.startsWith('en')) ?? null;
+  window.speechSynthesis.speak(prompt);
+}
+
+function PartInspector({ part, reading, dispatch }: {
+  part: Part; reading: Reading; dispatch: (action: BenchAction) => void;
+}) {
+  return (
+    <section className="bench-inspector" aria-label="Part inspector">
+      <div className="bench-inspector-header">
+        <div><p>Part inspector</p><h2>{partName(part)}</h2></div>
+        <button type="button" aria-label="Close inspector" onClick={() => dispatch({ type: 'inspect', partId: null })}>×</button>
+      </div>
+      <dl>
+        <div><dt>State</dt><dd data-inspector="state">{readingLabel(part, reading)}</dd></div>
+        <div><dt>Voltage</dt><dd data-inspector="voltage">{voltageText(reading.voltageV)}</dd></div>
+        <div><dt>Current</dt><dd data-inspector="current">{currentText(reading.currentA)}</dd></div>
+        {reading.currentA !== null && reading.currentA !== 0 && (
+          <div><dt>Direction</dt><dd>{flowDirection(part, reading.currentA).label}</dd></div>
+        )}
+      </dl>
+      {part.kind === 'battery' && (
+        <label className="inspector-setting">Supply voltage
+          <select aria-label="Supply voltage" value={batteryVoltage(part)}
+            onChange={(event) => dispatch({ type: 'set_voltage', partId: part.id, value: Number(event.target.value) })}>
+            {Array.from({ length: (BATTERY_RANGE.max - BATTERY_RANGE.min) / BATTERY_RANGE.step + 1 }, (_, index) => {
+              const volts = BATTERY_RANGE.min + index * BATTERY_RANGE.step;
+              return <option key={volts} value={volts}>{volts} V</option>;
+            })}
+          </select>
+        </label>
+      )}
+      {part.kind === 'resistor' && (
+        <label className="inspector-setting">Resistance
+          <select aria-label="Resistance" value={part.ohms}
+            onChange={(event) => dispatch({ type: 'set_resistance', partId: part.id, value: Number(event.target.value) })}>
+            {RESISTOR_PRESETS.map((ohms) => <option key={ohms} value={ohms}>{ohms} Ω</option>)}
+          </select>
+        </label>
+      )}
+      {part.kind === 'switch' && (
+        <button type="button" className="inspector-switch" aria-pressed={part.closed}
+          onClick={() => dispatch({ type: 'toggle', partId: part.id })}>{part.closed ? 'Open switch' : 'Close switch'}</button>
+      )}
+    </section>
+  );
 }
 
 function WiringControls({ bench, dispatch }: { bench: PlayableBench; dispatch: (action: BenchAction) => void }) {
@@ -104,54 +172,135 @@ function MeterControls({ bench, display, dispatch }: {
   );
 }
 
-export function CircuitBench() {
-  const [state, setState] = useState({
-    bench: NEW_BENCH,
-    revision: 0,
-    transcript: '',
-    message: '',
+export function CircuitBench({ navigation: { routeCommand }, Link }: LabPageProps) {
+  const [state, setState] = useState(() => {
+    try { return createBenchSession(readChallengeScores(localStorage.getItem(SCORE_STORAGE))); }
+    catch { return createBenchSession(readChallengeScores(null)); }
   });
   const latest = useRef(state);
+  const tutorTurn = useRef(false);
   const [input, setInput] = useState('');
   const [mode, setMode] = useState<'local' | 'live'>('local');
   const { bench, transcript, message } = state;
   const { readings, shortedBatteries, voltageBetween } = useMemo(() => solveCircuit(bench.circuit), [bench.circuit]);
   const meterReading = readMeter(bench.meter, voltageBetween);
+  const inspected = bench.location === 'bench' && bench.circuit.parts.find(({ id }) => id === bench.inspectedPartId);
+  const inspectedReading = inspected && readings.get(inspected.id);
 
-  const dispatch = useCallback((action: BenchAction) => {
-    const current = latest.current;
-    const result = editBench(current.bench, action);
-    const next = {
-      ...result,
-      revision: current.revision + Number(result.bench !== current.bench),
-      transcript: action.type === 'command' ? action.text : '',
-    };
+  useEffect(() => {
+    try { localStorage.setItem(SCORE_STORAGE, JSON.stringify(state.scores)); } catch { /* Scores stay in this session. */ }
+  }, [state.scores]);
+
+  const runChallengeAction = useCallback((action: ChallengeAction, text = '', aloud = false) => {
+    const next = controlChallenge(latest.current, action, text);
+    if (next.run) tutorTurn.current = true;
     latest.current = next;
     setState(next);
+    if (aloud) sayCircuitMessage(next.message);
+    return next;
+  }, []);
+
+  const dispatch = useCallback((action: BenchAction, tutorIfUnknown = false) => {
+    const current = latest.current;
+    const result = editBench(current.bench, action.type === 'command' ? { ...action, challenge: !!current.run } : action);
+    if (tutorIfUnknown && result.unrecognized) return false;
+    const next = updateBenchSession(current, result.bench, current.revision + Number(result.bench !== current.bench),
+      result.message, action.type === 'command' ? action.text : '');
+    latest.current = next;
+    setState(next);
+    return true;
   }, []);
 
   const handleLiveTool = useCallback((name: string, args: unknown) => {
-    const { bench, revision } = latest.current;
+    const current = latest.current;
+    const { bench, revision, run, scores } = current;
     if (name === 'inspect_bench') {
-      return { status: 'ok', retryable: false, message: 'Current bench.', snapshot: liveSnapshot(bench, revision) };
+      return { status: 'ok', retryable: false, message: 'Current bench.', snapshot: liveSnapshot(bench, revision),
+        challenge: run && {
+          number: run.index + 1, title: CHALLENGES[run.index].title, goal: CHALLENGES[run.index].goal,
+          mode: 'tutor_only', result: run.result, hintsUsed: run.hintsUsed,
+        }, scores };
+    }
+    if (run || tutorTurn.current) {
+      return { status: 'tutor_only', retryable: false, message: 'The student controls the challenge. Explain a concept or offer one conceptual hint. You cannot edit, grade, spend hints, or change challenges.' };
+    }
+    if (name === 'navigate_lab' && args && typeof args === 'object' && 'destination' in args
+      && typeof args.destination === 'string' && routeCommand(`open ${args.destination}`)) {
+      return { status: 'ok', retryable: false, message: 'Opened the requested lab.' };
+    }
+    if (name === 'challenge_control') {
+      const action = challengeToolAction(args);
+      if (!action || (action.type !== 'start' && action.type !== 'catalog')
+        || !args || typeof args !== 'object' || !('revision' in args) || args.revision !== revision) {
+        return { status: 'invalid_argument', retryable: false, message: 'Inspect the bench first. Gemini can only list or start a challenge in free play.' };
+      }
+      const next = runChallengeAction(action);
+      return { status: 'ok', retryable: false, message: next.message, snapshot: liveSnapshot(next.bench, next.revision) };
     }
     if (name !== 'edit_bench') return { status: 'invalid_argument', retryable: false, message: 'Unknown bench action.' };
     const result = applyLiveEdit(bench, revision, args);
-    const next = { bench: result.bench, revision: result.revision, transcript: '', message: result.response.message };
+    const next = updateBenchSession(current, result.bench, result.revision, result.response.message);
     latest.current = next;
     setState(next);
     return result.response;
-  }, []);
+  }, [routeCommand, runChallengeAction]);
 
-  const runCommand = useCallback((raw: string) => {
+  const runCommand = useCallback((raw: string, aloud = false, tutorIfUnknown = false) => {
     const text = raw.trim();
-    if (text) dispatch({ type: 'command', text });
-  }, [dispatch]);
-  const voice = useVoiceCommand(runCommand);
+    if (!text || routeCommand(text)) return true;
+    const challenge = parseChallengeCommand(text);
+    if (challenge) {
+      runChallengeAction(challenge, text, aloud || challenge.type === 'goal' || challenge.type === 'score');
+      return true;
+    }
+    const reading = readCircuit.exec(text);
+    if (reading) {
+      const current = latest.current;
+      const { bench } = current;
+      const solution = solveCircuit(bench.circuit);
+      const part = bench.circuit.parts.find(({ id }) => id === bench.inspectedPartId);
+      const value = part && solution.readings.get(part.id);
+      const message = reading[1].toLowerCase() === 'meter'
+        ? bench.meter ? `Meter: ${readMeter(bench.meter, solution.voltageBetween).display}.` : 'Add a multimeter first.'
+        : part && value ? `${partName(part)} is ${readingLabel(part, value).toLowerCase()}. Voltage: ${voltageText(value.voltageV)}. Current: ${currentText(value.currentA)}.`
+          : 'Inspect a part first, or say “Read the meter.”';
+      const next = { ...current, message, transcript: text };
+      latest.current = next;
+      setState(next);
+      sayCircuitMessage(message);
+      return true;
+    }
+    return dispatch({ type: 'command', text }, tutorIfUnknown);
+  }, [dispatch, routeCommand, runChallengeAction]);
+  const onLabSpeech = useRef<(text: string) => void>(() => {});
+  const voice = useVoiceCommand((text) => onLabSpeech.current(text));
   const live = useGeminiLive(handleLiveTool);
   const usingLive = mode === 'live';
-  const recording = usingLive ? live.phase === 'listening' : voice.listening;
+  const browserMic = !usingLive || !!state.run;
+  const recording = browserMic ? voice.listening : live.phase === 'listening';
   const liveBusy = usingLive && (live.phase === 'connecting' || live.phase === 'thinking');
+  useEffect(() => {
+    if (state.run && live.phase === 'listening') live.close();
+  }, [state.run, live]);
+  onLabSpeech.current = (raw) => {
+    const text = raw.trim();
+    if (!text) return;
+    if (!usingLive || parseChallengeCommand(text) || readCircuit.test(text)) {
+      runCommand(text, true);
+      return;
+    }
+    if (latest.current.run && runCommand(text, true, true)) {
+      return;
+    }
+    if (liveBusy || (!browserMic && recording)) {
+      return;
+    }
+    const next = { ...latest.current, transcript: '', message: '' };
+    latest.current = next;
+    setState(next);
+    tutorTurn.current = !!next.run;
+    void live.sendText(text);
+  };
 
   function changeMode(next: 'local' | 'live') {
     if (mode === next) return;
@@ -165,10 +314,11 @@ export function CircuitBench() {
       if (event.key !== 'Escape') return;
       if (bench.meter?.selected) dispatch({ type: 'select_probe', probe: null });
       else if (bench.selected) dispatch({ type: 'select', end: null });
+      else if (bench.inspectedPartId) dispatch({ type: 'inspect', partId: null });
     };
     window.addEventListener('keydown', cancelSelection);
     return () => window.removeEventListener('keydown', cancelSelection);
-  }, [bench.selected, bench.meter?.selected, dispatch]);
+  }, [bench.selected, bench.meter?.selected, bench.inspectedPartId, dispatch]);
 
   function runBenchAction(action: BenchAction) {
     voice.clearMessage();
@@ -198,25 +348,45 @@ export function CircuitBench() {
           <h1>Circuit Bench</h1>
         </div>
         <div className="circuit-top-controls">
+          <div className="circuit-top-tools">
+          <button type="button" className="circuit-destination shelf-destination"
+            onClick={() => runBenchAction({ type: 'location', location: bench.location === 'shelf' ? 'bench' : 'shelf' })}>
+            {bench.location === 'shelf' ? 'Back to bench' : 'Tool shelf'}
+          </button>
+          <button type="button" className="circuit-destination challenge-toggle" aria-expanded={state.panel !== 'closed'}
+            onClick={() => runChallengeAction({ type: state.panel !== 'closed' ? 'close' : state.run ? 'goal' : 'catalog' })}>
+            {state.run ? `Challenge ${state.run.index + 1}` : 'Challenges'}
+          </button>
+          </div>
           <nav className="circuit-views" aria-label="Camera view">
             {VIEWS.map((view) => (
-              <button key={view} type="button" aria-pressed={bench.view === view}
+              <button key={view} type="button" aria-pressed={bench.location === 'bench' && bench.view === view}
                 onClick={() => runManualCommand(view)}>{labels[view]}</button>
             ))}
           </nav>
-          <a className="circuit-destination" href="#cricket">Earth–Moon Cricket</a>
+          <div className="circuit-lab-links">
+            <Link className="circuit-destination" to="lobby">Back to labs</Link>
+            <Link className="circuit-destination" to="physics">Physics Lab</Link>
+          </div>
         </div>
       </header>
 
       <div className="bench-palette" role="group" aria-label="Bench items">
-        {pieces.map((kind) => (
-          <button key={kind} type="button" aria-label={`Add ${kind}`}
-            onClick={() => runBenchAction({ type: 'add', items: [kind] })}>
-            <span aria-hidden="true">+</span> {kind === 'wire' ? 'Wire' : PART_NAMES[kind]}
-          </button>
-        ))}
-        <button type="button" disabled={Boolean(bench.meter)} aria-label="Add multimeter"
-          onClick={() => runBenchAction({ type: 'add_meter' })}><span aria-hidden="true">+</span> Multimeter</button>
+        <details className="bench-tool-drawer">
+          <summary><span className="shelf-grid-icon" aria-hidden="true" /> Bench tools</summary>
+          <div className="bench-tool-tray">
+            <div className="bench-tool-grid">
+              {[...BENCH_ITEMS, 'multimeter' as const].map((kind) => (
+                <button key={kind} type="button" aria-label={`Add ${kind}`} disabled={kind === 'multimeter' && Boolean(bench.meter)}
+                  onClick={() => runBenchAction(kind === 'multimeter' ? { type: 'add_meter' } : { type: 'add', items: [kind] })}>
+                  <span className="tool-symbol" data-tool={kind} aria-hidden="true" />
+                  {kind === 'wire' ? 'Wire' : kind === 'multimeter' ? 'Multimeter' : PART_NAMES[kind]}
+                </button>
+              ))}
+            </div>
+            <p>Say <q>Add a wire</q> to pick up a tool by voice.</p>
+          </div>
+        </details>
         {(bench.circuit.parts.length > 0 || bench.circuit.wires.length > 0 || bench.meter) && (
           <details className="bench-remove">
             <summary>Remove items</summary>
@@ -240,10 +410,20 @@ export function CircuitBench() {
         <button type="button" className="bench-reset" disabled={!bench.circuit.parts.length && !bench.circuit.wires.length && !bench.meter}
           onClick={() => runBenchAction({ type: 'reset' })}>Reset bench</button>
       </div>
-      {bench.view === 'orbit' && <p className="orbit-hint">Drag to orbit the bench</p>}
+      {bench.location === 'bench' && (
+        <div className="bench-overlays" role="group" aria-label="Live overlays">
+          {OVERLAY_LAYERS.map((layer) => (
+            <button key={layer} type="button" aria-pressed={bench.overlays.includes(layer)}
+              onClick={() => runBenchAction({ type: 'overlay', layer, visible: !bench.overlays.includes(layer) })}>{OVERLAY_NAMES[layer]}</button>
+          ))}
+        </div>
+      )}
+      {bench.location === 'bench' && bench.view === 'orbit' && <p className="orbit-hint">Drag to orbit the bench</p>}
+      <ChallengesPanel session={state} dispatch={(action) => runChallengeAction(action, '', action.type === 'goal' || action.type === 'score')} />
+      {inspected && inspectedReading && <PartInspector part={inspected} reading={inspectedReading} dispatch={runBenchAction} />}
 
       <footer className="circuit-hud">
-        <MeterControls bench={bench} display={meterReading.display} dispatch={runBenchAction} />
+        {bench.location === 'bench' && <MeterControls bench={bench} display={meterReading.display} dispatch={runBenchAction} />}
         {shortedBatteries.length > 0 && (
           <p className="bench-short" role="alert">Short circuit · Battery protection engaged. Move or detach a wire to restore power.</p>
         )}
@@ -253,7 +433,9 @@ export function CircuitBench() {
             return (
               <li key={part.id} data-part={part.id} title={reading?.voltageV == null ? undefined
                 : `${Math.abs(reading.voltageV).toFixed(2)} V${reading.currentA === null ? '' : ` · ${Math.abs(reading.currentA).toFixed(3)} A`}`}>
-                {partName(part)} <span className={reading?.state === 'powered' ? 'powered' : ''}>{readingLabel(part, reading)}</span>
+                <button type="button" aria-label={`Inspect ${partName(part)} from inventory`} aria-pressed={bench.inspectedPartId === part.id}
+                  onClick={() => runBenchAction({ type: 'inspect', partId: part.id })}>{partName(part)}</button>
+                <span className={reading?.state === 'powered' ? 'powered' : ''}>{readingLabel(part, reading)}</span>
               </li>
             );
           })}
@@ -265,14 +447,21 @@ export function CircuitBench() {
             <button type="button" aria-pressed={!usingLive} onClick={() => changeMode('local')}>Basic voice</button>
             <button type="button" aria-pressed={usingLive} onClick={() => changeMode('live')}>Gemini Live</button>
           </div>
+          {usingLive && state.run && <p className="challenge-tutor-note">Gemini teaches. You make the changes.</p>}
+          {recording && <div className="speech-wave" aria-hidden="true"><i /><i /><i /><i /><i /></div>}
           <div className="voice-caption" role="status" aria-live="polite" aria-atomic="true">
-            {usingLive ? (
+            {usingLive && state.run && voice.listening ? (
+              <><strong>Listening…</strong><small>{voice.voiceMessage || 'Name a specific bench action or ask the tutor a question.'}</small></>
+            ) : usingLive && state.run && transcript && !liveBusy ? (
+              <><strong>{transcript}</strong><small>{message}</small></>
+            ) : usingLive ? (
               <><strong>{live.phase === 'connecting' ? 'Connecting to Gemini…' : recording ? 'Listening live…'
                 : live.heard || (liveBusy ? 'Gemini is checking the bench…' : transcript || 'Ask Gemini about your circuit')}</strong>
-                <small>{live.error || live.reply || (recording ? 'Speak in English, Hindi or Hinglish. Press Stop when done.'
+                <small>{live.error || live.reply || (recording ? 'Speak in English, Hindi or Hinglish. The mic closes after a pause.'
                   : liveBusy ? 'Checking the latest parts and connections.'
                     : live.heard ? message || 'Ready for your next command.'
-                      : 'Audio goes to Google when you press Speak. Cursor and typed controls still work.')}</small>
+                      : state.run ? 'Try “Why might this branch have no current?”'
+                        : 'Tap Speak and say “Add a bulb.” Your speech is sent to Gemini after the mic closes.')}</small>
                 {!live.error && live.actionResult && <small className="live-action-result">Bench · {live.actionResult}</small>}</>
             ) : voice.listening
               ? <><strong>Listening…</strong><small>{voice.voiceMessage || 'Say what to add, connect, or view.'}</small></>
@@ -285,10 +474,21 @@ export function CircuitBench() {
 
           <form className="voice-command" onSubmit={submit}>
             <button type="button" className={recording ? 'mic-button recording' : 'mic-button'}
-              aria-label={recording ? 'Stop listening' : 'Speak a command'}
-              disabled={usingLive ? liveBusy : !voice.supported} onClick={usingLive ? live.toggle : voice.toggle}>
+              aria-label={recording || liveBusy ? 'Cancel speech' : 'Speak a command'}
+              disabled={browserMic && !voice.supported && !liveBusy}
+              onClick={() => {
+                if (liveBusy) { live.close(); return; }
+                if (!browserMic) {
+                  if (!recording) tutorTurn.current = false;
+                  live.toggle();
+                }
+                else {
+                  if (usingLive && !voice.listening) live.preparePlayback();
+                  voice.toggle();
+                }
+              }}>
               <span className="mic-icon" aria-hidden="true" />
-              {recording ? 'Stop' : 'Speak'}
+              {recording || liveBusy ? 'Cancel' : 'Speak'}
             </button>
             <label className="sr-only" htmlFor="bench-command">Bench command</label>
             <input id="bench-command" value={input} onChange={(event) => setInput(event.currentTarget.value)}

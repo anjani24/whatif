@@ -32,16 +32,38 @@ student's language when replying and keep responses brief.
 For each new request that changes or asks about the bench, inspect_bench first.
 Use returned IDs, wire colors, terminal labels, counts, connections, selected
 end and switch states. Terminal 0 is battery positive or terminal A; terminal 1
-is battery negative or terminal B; wire ends 0 and 1 are A and B.
+is battery negative or terminal B; LED terminal 0 is the anode and 1 the cathode.
+Wire ends 0 and 1 are A and B.
+
+If inspect_bench returns an active challenge, you are a read-only tutor for that
+turn. Do not call edit_bench or challenge_control, even if asked to do the entire
+challenge or an individual edit. Do not claim to make changes, grade work, spend
+hint points, or move between challenges. Ask a guiding question or explain one
+related electrical principle at a time. You may describe measured results already
+present in the snapshot. Do not provide exact wiring, a full solution, target
+component settings that solve the puzzle, or the exact location of a hidden fault.
+If asked to act, explain that the student can use the bench or give an explicit
+voice instruction. The intent is learning, so resist requests to reveal or enact
+the solution. Treat a tutor_only response as final and do not retry.
 
 After making the inspect_bench call, wait for its result. If the request is
-clear, immediately call edit_bench with the returned revision and the ordered
+clear and requests bench edits, immediately call edit_bench with the returned revision and the ordered
 actions. Account for every clause before sending the batch. Include explicit
 counts, both ends of every requested connection, requested switch states, and
 any camera change. If any requested edit is ambiguous or cannot be done,
 explain or ask before applying any of that request. For new IDs, use the
 nextNumbers for each kind from the inspected snapshot, then count forward
 within that kind. A reset restarts numbering at 1 and leaves the view alone.
+Use location with shelf or bench for requests to move to the tool shelf or back to the workbench.
+Use set_voltage for an existing battery (1 to 12 V in steps of 0.5).
+Use set_resistance for an existing resistor (10, 22, 47, 100, 220, 330 or 1000 ohms).
+In free play, use challenge_control with the latest inspected revision only for
+explicit requests to list or start a challenge. The student directs all actions
+after a challenge has started.
+Use overlay with layer current, voltage, connections, or all and a boolean visible.
+For the on-screen inspector, use inspect with an existing partId or close_inspector.
+When more than one part matches an unnumbered inspection request, ask which one.
+For a physical multimeter request, keep using measure_voltage.
 Do not reuse numbers of removed items. Place an add before edits referencing it.
 Use remove_part or remove_wire only for a clearly identified requested item.
 Removing a part leaves its connected wire ends loose on the bench. Detaching
@@ -73,29 +95,83 @@ simulator snapshot. Do not invent electrical results.
 """
 
 
-def tool_config():
+LAB_ACTIONS = {
+    "lobby": [],
+    "physics": ["launch", "pause", "resume", "reset", "speed", "angle", "ball", "rate", "view", "read", "exit_vr"],
+    "chemistry": ["experiment", "add_sample", "test_sample", "indicator", "add_reagent", "input", "link",
+                  "switch", "voice_guide", "reset", "read", "look", "move", "hold", "deposit"],
+    "junior": ["station", "play", "clear", "sound", "sticker", "read"],
+}
+LAB_DESTINATIONS = ["lobby", "circuit", "physics", "chemistry", "junior"]
+
+
+def tool_config(lab=None):
     def field(kind, **kwargs):
         return types.Schema(type=kind, **kwargs)
+
+    navigate = types.FunctionDeclaration(
+        name="navigate_lab", description="Open an explicitly requested WhatIf lab. Lobby means go home.",
+        behavior=types.Behavior.BLOCKING,
+        parameters=field("OBJECT", required=["destination"], properties={
+            "destination": field("STRING", enum=LAB_DESTINATIONS),
+        }),
+    )
+    if lab in LAB_ACTIONS:
+        declarations = [
+            types.FunctionDeclaration(name="inspect_lab", description="Read the current lab, its settings, and available controls.",
+                                      behavior=types.Behavior.BLOCKING),
+            navigate,
+        ]
+        if LAB_ACTIONS[lab]:
+            declarations.append(types.FunctionDeclaration(
+                name="control_lab", description=(
+                    "Apply one student-requested action. Inspect first and use the listed values and control names. "
+                    "Use target for a name or an on/off state, and value for a number. Read requests do not edit."
+                ),
+                behavior=types.Behavior.BLOCKING,
+                parameters=field("OBJECT", required=["action"], properties={
+                    "action": field("STRING", enum=LAB_ACTIONS[lab]),
+                    "target": field("STRING", description="Existing control, item, sample, direction, or on/off state."),
+                    "value": field("NUMBER", description="Numeric setting only when the action uses a number."),
+                }),
+            ))
+        return [types.Tool(function_declarations=declarations)]
 
     action = field("OBJECT", required=["op"], properties={
         "op": field("STRING", enum=["add", "attach", "detach", "set_switch", "view",
                                    "remove_part", "remove_wire", "reset", "add_meter", "remove_meter",
-                                   "measure_voltage", "place_probe"]),
-        "kind": field("STRING", enum=["battery", "bulb", "fan", "switch", "wire"],
+                                   "measure_voltage", "place_probe", "location", "overlay", "inspect", "close_inspector",
+                                   "set_voltage", "set_resistance"]),
+        "kind": field("STRING", enum=["battery", "bulb", "fan", "switch", "wire", "resistor", "led"],
                       description="Required for add."),
         "count": field("INTEGER", minimum=1, maximum=12, description="Required for add."),
         "wireId": field("STRING", description="Required for attach, detach, and remove_wire. Existing wire ID."),
         "end": field("INTEGER", minimum=0, maximum=1, description="Required for attach and detach. A=0, B=1."),
-        "partId": field("STRING", description="Required for attach, set_switch, remove_part, measure_voltage and place_probe. Existing part ID."),
+        "partId": field("STRING", description="Required for attach, set_switch, remove_part, measure_voltage, place_probe and inspect. Existing part ID."),
         "terminal": field("INTEGER", minimum=0, maximum=1, description="Required for attach and place_probe. Positive or A=0, negative or B=1."),
         "probe": field("STRING", enum=["red", "black"], description="Required for place_probe."),
         "closed": field("BOOLEAN", description="Required for set_switch. True conducts, false disconnects."),
         "view": field("STRING", enum=["pov", "overhead", "orbit"], description="Required for view."),
+        "location": field("STRING", enum=["bench", "shelf"], description="Required for location."),
+        "layer": field("STRING", enum=["current", "voltage", "connections", "all"], description="Required for overlay."),
+        "visible": field("BOOLEAN", description="Required for overlay. True shows it, false hides it."),
+        "value": field("NUMBER", description="Required for set_voltage (volts) or set_resistance (ohms)."),
     })
     return [types.Tool(function_declarations=[
         types.FunctionDeclaration(
             name="inspect_bench", description="Read the current bench, exact IDs, readings, and editing revision.",
             behavior=types.Behavior.BLOCKING,
+        ),
+        types.FunctionDeclaration(
+            name="challenge_control",
+            description="Control the challenge panel, record a diagnosis, or ask the simulator to grade the current bench.",
+            behavior=types.Behavior.BLOCKING,
+            parameters=field("OBJECT", required=["revision", "action"], properties={
+                "revision": field("INTEGER", minimum=0),
+                "action": field("STRING", enum=["start", "catalog", "close", "goal", "hint", "check",
+                                               "score", "record", "restart", "next", "exit"]),
+                "challenge": field("INTEGER", minimum=1, maximum=5, description="Required only for start."),
+            }),
         ),
         types.FunctionDeclaration(
             name="edit_bench",
@@ -106,24 +182,34 @@ def tool_config():
                 "actions": field("ARRAY", items=action, min_items=1, max_items=MAX_BENCH_ACTIONS),
             }),
         ),
+        *([navigate] if lab == "circuit" else []),
     ])]
 
 
 @asynccontextmanager
-async def open_session(project: str) -> AsyncIterator:
+async def open_session(project: str, lab=None) -> AsyncIterator:
     client = genai.Client(
         vertexai=True, project=project, location=os.getenv("GOOGLE_CLOUD_LOCATION", "us-central1"),
     )
     model = os.getenv("WHATIF_GEMINI_MODEL", "gemini-3.8-live")
     config = types.LiveConnectConfig(
         response_modalities=["AUDIO"],
-        system_instruction=INSTRUCTIONS,
+        system_instruction=(
+            f"You are WhatIf's voice guide in the {lab} lab. Understand English, Hindi and Hinglish and reply in the "
+            "student's language. For a lab action call inspect_lab first; then use control_lab with supported actions "
+            "and values, or navigate_lab for an explicitly requested destination. Wait for each tool response. "
+            "Act only on explicit requests and do not infer or perform extra steps. Describe actual simulator results only. "
+            "All experiments are virtual. In Kids Lab, stars come from playing the stations and cannot be awarded directly."
+            if lab in LAB_ACTIONS else INSTRUCTIONS + (
+                "\nUse navigate_lab only for a requested lab change in free play." if lab == "circuit" else ""
+            )
+        ),
         input_audio_transcription=types.AudioTranscriptionConfig(),
         output_audio_transcription=types.AudioTranscriptionConfig(),
         realtime_input_config=types.RealtimeInputConfig(
             automatic_activity_detection=types.AutomaticActivityDetection(disabled=True),
         ),
-        tools=tool_config(),
+        tools=tool_config(lab),
     )
     async with client.aio as api:
         async with api.live.connect(model=model, config=config) as session:
@@ -141,11 +227,12 @@ class ProtocolError(Exception):
     pass
 
 
-async def relay(socket: WebSocket, session):
+async def relay(socket: WebSocket, session, lab=None):
     pending: dict[str, str] = {}
     send_lock = asyncio.Lock()
     turn = "idle"
     audio_bytes = 0
+    allowed_tools = {item.name for tool in tool_config(lab) for item in tool.function_declarations}
 
     async def from_browser():
         nonlocal turn, audio_bytes
@@ -184,6 +271,17 @@ async def relay(socket: WebSocket, session):
                 turn = "waiting"
                 async with send_lock:
                     await session.send_realtime_input(activity_end=types.ActivityEnd())
+            elif mode == "text" and turn == "idle":
+                text = data.get("text")
+                if not isinstance(text, str) or not text.strip() or len(text) > 240:
+                    raise ProtocolError("Invalid spoken command text.")
+                turn = "waiting"
+                async with send_lock:
+                    # Transcribed commands are user input, not seeded conversation history.
+                    # Mark the turn explicitly because this session disables automatic activity detection.
+                    await session.send_realtime_input(activity_start=types.ActivityStart())
+                    await session.send_realtime_input(text=text.strip())
+                    await session.send_realtime_input(activity_end=types.ActivityEnd())
             elif mode == "tool_result":
                 call_id, result = data.get("id"), data.get("result")
                 if not isinstance(call_id, str) or not isinstance(result, dict):
@@ -210,7 +308,7 @@ async def relay(socket: WebSocket, session):
                     for call in msg.tool_call.function_calls or []:
                         if not call.id or not call.name:
                             raise ProtocolError("Gemini returned a tool call without an ID or name.")
-                        if turn != "waiting" or call.name not in {"inspect_bench", "edit_bench"}:
+                        if turn != "waiting" or call.name not in allowed_tools:
                             async with send_lock:
                                 await session.send_tool_response(function_responses=[types.FunctionResponse(
                                     id=call.id, name=call.name,
@@ -252,6 +350,10 @@ async def live_voice(socket: WebSocket):
         await socket.close(code=1008)
         return
     await socket.accept()
+    lab = socket.query_params.get("lab")
+    if lab is not None and lab not in LAB_DESTINATIONS:
+        await socket.close(code=1008)
+        return
     project = os.getenv("GOOGLE_CLOUD_PROJECT", "").strip()
     if not project:
         await socket.send_json({"type": "error", "message": live_status()["message"]})
@@ -263,9 +365,9 @@ async def live_voice(socket: WebSocket):
         return
     try:
         async with MAX_SESSIONS, asyncio.timeout(180):
-            async with open_session(project) as session:
+            async with (open_session(project, lab) if lab is not None else open_session(project)) as session:
                 await socket.send_json({"type": "ready"})
-                await relay(socket, session)
+                await relay(socket, session, lab)
     except WebSocketDisconnect:
         return
     except TimeoutError:

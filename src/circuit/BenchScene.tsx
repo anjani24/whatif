@@ -1,34 +1,41 @@
 import { Html, Line, OrbitControls, RoundedBox } from '@react-three/drei';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Component, memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Component, memo, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { CatmullRomCurve3, DoubleSide, Shape, Vector3, type Group, type PerspectiveCamera, type Vector3Tuple } from 'three';
 import type { View } from './bench';
 import { endName, partName, PROBES, sameEnd, terminalName, wireColor, wireNumber,
-  type BenchAction, type PlayableBench } from './playableBench';
+  type BenchAction, type BenchLocation, type OverlayLayer, type PlayableBench } from './playableBench';
 import type { Contact, Part, Reading, Wire } from './sandbox';
 import { Workshop } from './Workshop';
+import { circuitWarning, currentText, flowDirection, voltageText } from './inspection';
 
 const fixtures: Record<Part['kind'], { postY: number; postZ: number; space: number; pad: Vector3Tuple; labelY: number }> = {
   battery: { postY: 0.76, postZ: -0.30, space: 0.36, pad: [1.69, 0.016, 1.25], labelY: 0.98 },
   bulb: { postY: 0.34, postZ: 0.06, space: 0.38, pad: [1.47, 0.016, 1.24], labelY: 1.25 },
   fan: { postY: 0.36, postZ: 0.17, space: 0.43, pad: [1.73, 0.016, 1.37], labelY: 1.85 },
   switch: { postY: 0.35, postZ: 0.11, space: 0.44, pad: [1.40, 0.016, 1.17], labelY: 0.95 },
+  resistor: { postY: 0.34, postZ: 0.12, space: 0.42, pad: [1.40, 0.016, 1.14], labelY: 0.76 },
+  led: { postY: 0.34, postZ: 0.12, space: 0.39, pad: [1.40, 0.016, 1.14], labelY: 1.08 },
 };
 const PART_SCALE = 0.83;
 const TERMINALS = [0, 1] as const;
 const partPosition = (slot: number): Vector3Tuple => [(slot % 4 - 1.5) * 1.70, 0.016, slot < 4 ? 0.30 : -1.11];
 
-function CameraRig({ view }: { view: View }) {
+function CameraRig({ view, location }: { view: View; location: BenchLocation }) {
   const { camera, size } = useThree();
   const target = useMemo(() => new Vector3(0, 0.22, -0.10), []);
 
   useLayoutEffect(() => {
     const cam = camera as PerspectiveCamera;
     const aspect = size.width / Math.max(size.height, 1);
-    const narrow = Math.min(2.9, Math.max(1, 1.3 / aspect));
+    const narrow = Math.min(3.4, Math.max(1, (aspect < 1 ? 1.52 : 1.3) / aspect));
     cam.up.set(0, 1, 0);
     cam.fov = 46;
-    if (view === 'pov') {
+    if (location === 'shelf') {
+      const distance = Math.max(4.65, 4.5 / aspect);
+      cam.position.set(3.20, 2.19, -5.15 + distance);
+      cam.lookAt(3.07, 2.06, -5.15);
+    } else if (view === 'pov') {
       cam.position.set(0, 2.56 + (narrow - 1) * 0.76, 5.42 * narrow);
       cam.lookAt(0, 0.30, -0.26);
     } else if (view === 'overhead') {
@@ -41,9 +48,9 @@ function CameraRig({ view }: { view: View }) {
     }
     cam.updateProjectionMatrix();
     cam.updateMatrixWorld(true);
-  }, [camera, size.height, size.width, target, view]);
+  }, [camera, location, size.height, size.width, target, view]);
 
-  return view === 'orbit' ? (
+  return location === 'bench' && view === 'orbit' ? (
     <OrbitControls target={target} makeDefault enableDamping enablePan={false}
       minDistance={3.5} maxDistance={17} minAzimuthAngle={-1.04} maxAzimuthAngle={1.04}
       minPolarAngle={0.20} maxPolarAngle={1.33} />
@@ -89,7 +96,7 @@ function Battery() {
   );
 }
 
-function Bulb({ powered }: { powered: boolean }) {
+function Bulb({ powered, strength = 1 }: { powered: boolean; strength?: number }) {
   return (
     <>
       <RoundedBox position={[0, 0.133, -0.26]} args={[1.24, 0.18, 1.04]} radius={0.059} castShadow>
@@ -109,7 +116,7 @@ function Bulb({ powered }: { powered: boolean }) {
         <sphereGeometry args={[0.285, 36, 22]} />
         <meshPhysicalMaterial color={powered ? '#ffc252' : '#bdd9d3'} roughness={0.12}
           transparent opacity={powered ? 0.64 : 0.26} depthWrite={false}
-          emissive={powered ? '#ff9d23' : '#000000'} emissiveIntensity={powered ? 1.22 : 0}
+          emissive={powered ? '#ff9d23' : '#000000'} emissiveIntensity={powered ? 1.22 * strength : 0}
           metalness={0.05} clearcoat={1} />
       </mesh>
       <mesh position={[0, 0.57, -0.47]}>
@@ -119,9 +126,9 @@ function Bulb({ powered }: { powered: boolean }) {
       <mesh position={[0, 0.70, -0.47]} rotation={[0, 0, 0.18]}>
         <torusGeometry args={[0.092, 0.012, 7, 20, Math.PI]} />
         <meshStandardMaterial color={powered ? '#fff1ba' : '#8a6740'}
-          emissive={powered ? '#ffca57' : '#000000'} emissiveIntensity={powered ? 3.5 : 0} />
+          emissive={powered ? '#ffca57' : '#000000'} emissiveIntensity={powered ? 3.5 * strength : 0} />
       </mesh>
-      {powered && <pointLight position={[0, 0.76, -0.45]} color="#ffad4e" intensity={3.3} distance={3} decay={2} />}
+      {powered && <pointLight position={[0, 0.76, -0.45]} color="#ffad4e" intensity={3.3 * strength} distance={3} decay={2} />}
     </>
   );
 }
@@ -206,14 +213,60 @@ function Switch({ closed, toggle }: { closed: boolean; toggle: () => void }) {
   );
 }
 
-const Fixture = memo(function Fixture({ part, slot, powered, selecting, reduceMotion, dispatch }: {
-  part: Part; slot: number; powered: boolean; selecting: boolean; reduceMotion: boolean;
+function Resistor() {
+  return (
+    <>
+      <RoundedBox position={[0, 0.12, -0.25]} args={[1.15, 0.17, 0.89]} radius={0.05} castShadow>
+        <meshStandardMaterial color="#344c45" />
+      </RoundedBox>
+      <group position={[0, 0.31, -0.28]} rotation={[0, 0, Math.PI / 2]}>
+        <mesh castShadow><cylinderGeometry args={[0.11, 0.11, 1.0, 15]} /><meshStandardMaterial color="#c2ab80" /></mesh>
+        {[-0.24, -0.08, 0.12].map((at, index) => (
+          <mesh key={at} position={[0, at, 0]}>
+            <cylinderGeometry args={[0.113, 0.113, 0.045, 15]} />
+            <meshStandardMaterial color={['#33291f', '#b45731', '#594121'][index]} />
+          </mesh>
+        ))}
+      </group>
+    </>
+  );
+}
+
+function Led({ state }: { state?: Reading['state'] }) {
+  const on = state === 'powered' || state === 'overloaded';
+  const color = state === 'overloaded' ? '#ff6c43' : on ? '#76ff7f' : '#35624e';
+  return (
+    <>
+      <RoundedBox position={[0, 0.12, -0.25]} args={[1.12, 0.17, 0.86]} radius={0.05} castShadow>
+        <meshStandardMaterial color="#284552" />
+      </RoundedBox>
+      <mesh position={[0, 0.37, -0.29]} castShadow>
+        <cylinderGeometry args={[0.147, 0.175, 0.29, 24]} />
+        <meshStandardMaterial color={color} emissive={color} emissiveIntensity={on ? 1.6 : 0} />
+      </mesh>
+      <mesh position={[0, 0.51, -0.29]}>
+        <sphereGeometry args={[0.148, 24, 14]} />
+        <meshStandardMaterial color={color} emissive={color} emissiveIntensity={on ? 1.6 : 0} roughness={0.26} />
+      </mesh>
+    </>
+  );
+}
+
+const Fixture = memo(function Fixture({ part, slot, reading, overlays, inspected, selecting, reduceMotion, dispatch }: {
+  part: Part; slot: number; reading: Reading | undefined; overlays: readonly OverlayLayer[];
+  inspected: boolean; selecting: boolean; reduceMotion: boolean;
   dispatch: (action: BenchAction) => void;
 }) {
   const device = part.kind;
   const layout = fixtures[device];
   const model = useRef<Group>(null);
   const progress = useRef(reduceMotion ? 1 : 0);
+  const powered = reading?.state === 'powered';
+  const current = reading?.currentA;
+  const flow = overlays.includes('current') && current ? flowDirection(part, current) : null;
+  const voltage = overlays.includes('voltage') && reading && voltageText(reading.voltageV);
+  const warning = overlays.includes('connections') && circuitWarning(part, reading);
+  const inspect = () => dispatch({ type: 'inspect', partId: part.id });
 
   useFrame((_, delta) => {
     if (!model.current || progress.current === 1) return;
@@ -227,17 +280,21 @@ const Fixture = memo(function Fixture({ part, slot, powered, selecting, reduceMo
     <group position={partPosition(slot)} scale={PART_SCALE} name={partName(part)}>
       <group position={[0, 0.05, -0.40]}>
         <RoundedBox args={layout.pad} radius={0.008}>
-          <meshStandardMaterial color="#73d5c5" emissive="#4cbaa7" emissiveIntensity={0.57} />
+          <meshStandardMaterial color={inspected ? '#ffe2a2' : '#73d5c5'}
+            emissive={inspected ? '#edaf54' : '#4cbaa7'} emissiveIntensity={0.57} />
         </RoundedBox>
         <RoundedBox position={[0, 0.008, 0]}
           args={[layout.pad[0] - 0.040, 0.015, layout.pad[2] - 0.040]} radius={0.006}>
           <meshStandardMaterial color="#2c454e" />
         </RoundedBox>
       </group>
-      <group ref={model} scale={reduceMotion ? 1 : 0.75}>
+      <group ref={model} scale={reduceMotion ? 1 : 0.75}
+        onClick={(event) => { event.stopPropagation(); if (!selecting) inspect(); }}>
         {device === 'battery' && <Battery />}
-        {device === 'bulb' && <Bulb powered={powered} />}
+        {device === 'bulb' && <Bulb powered={powered} strength={Math.min(1.6, Math.abs(current ?? 0) / 0.49)} />}
         {device === 'fan' && <Fan powered={powered} />}
+        {device === 'resistor' && <Resistor />}
+        {device === 'led' && <Led state={reading?.state} />}
         {part.kind === 'switch' && <Switch closed={part.closed}
           toggle={() => dispatch({ type: 'toggle', partId: part.id })} />}
         {[true, false].map((positive) => (
@@ -246,12 +303,27 @@ const Fixture = memo(function Fixture({ part, slot, powered, selecting, reduceMo
         ))}
       </group>
       <Html center position={[0, layout.labelY, -0.44]} zIndexRange={[26, 24]} pointerEvents="none">
-        {part.kind === 'switch' ? (
-          <button type="button" className="bench-switch-hotspot" aria-label={`Toggle ${partName(part)}`}
-            aria-pressed={part.closed} onClick={() => dispatch({ type: 'toggle', partId: part.id })}>
-            {partName(part)} <span>{part.closed ? 'Closed' : 'Open'}</span>
-          </button>
-        ) : <span className="bench-part-tag">{partName(part)}</span>}
+        <div className="bench-model-label">
+          <div className="bench-model-actions">
+            <button type="button" className="bench-part-tag" aria-label={`Inspect ${partName(part)}`}
+              aria-pressed={inspected} onClick={inspect}>{partName(part)}</button>
+            {part.kind === 'switch' && (
+              <button type="button" className="bench-switch-hotspot" aria-label={`Toggle ${partName(part)}`}
+                aria-pressed={part.closed} onClick={() => dispatch({ type: 'toggle', partId: part.id })}>
+                <span>{part.closed ? 'Closed' : 'Open'}</span>
+              </button>
+            )}
+          </div>
+          <div className="bench-reading-chips" data-reading-part={part.id}>
+            {flow && current && (
+              <span className="bench-flow-chip" data-reading="current" aria-label={`${currentText(current)}, ${flow.label}`}>
+                <b aria-hidden="true">{flow.fromA ? '→' : '←'}</b> {currentText(current)}
+              </span>
+            )}
+            {voltage && <span data-reading="voltage" title={voltage}>{reading.voltageV === null ? 'V —' : voltage}</span>}
+            {warning && <span className="bench-warning-chip" data-warning="true">{warning}</span>}
+          </div>
+        </div>
       </Html>
       {TERMINALS.map((terminal) => (
         <Html key={terminal} center position={[terminal === 0 ? -layout.space : layout.space, layout.postY + 0.095, layout.postZ]}
@@ -260,7 +332,8 @@ const Fixture = memo(function Fixture({ part, slot, powered, selecting, reduceMo
             aria-label={`Connect to ${partName(part)} terminal ${terminalName(part, terminal)}`}
             title={`${partName(part)} · ${terminalName(part, terminal)}`}
             onClick={() => dispatch({ type: 'attach', contact: { partId: part.id, terminal } })}>
-            {part.kind === 'battery' ? (terminal === 0 ? '+' : '−') : endName(terminal)}
+            {part.kind === 'battery' ? (terminal === 0 ? '+' : '−')
+              : part.kind === 'led' ? (terminal === 0 ? 'A' : 'K') : endName(terminal)}
           </button>
         </Html>
       ))}
@@ -359,10 +432,11 @@ const Cable = memo(function Cable({ wire, slot, bench, dispatch }: {
             {!end && (
               <Html center position={[0, 0.065, 0]} zIndexRange={[39, 34]} pointerEvents="none">
                 <button type="button" className="bench-wire-hotspot" style={{ borderColor: color.hex }}
+                  data-loose={bench.overlays.includes('connections') || undefined}
                   aria-label={`Select wire ${number} end ${endName(index)}`}
                   aria-pressed={sameEnd(bench.selected, { wireId: wire.id, end: index })}
                   onClick={() => dispatch({ type: 'select', end: { wireId: wire.id, end: index } })}>
-                  W{number}{endName(index)}
+                  W{number}{endName(index)}{bench.overlays.includes('connections') && <span aria-hidden="true"> Loose</span>}
                 </button>
               </Html>
             )}
@@ -372,6 +446,68 @@ const Cable = memo(function Cable({ wire, slot, bench, dispatch }: {
     </group>
   );
 });
+
+const shelfItems = [
+  { kind: 'battery', label: 'Battery', model: <Battery /> },
+  { kind: 'bulb', label: 'Bulb', model: <Bulb powered={false} /> },
+  { kind: 'fan', label: 'Fan', model: <Fan powered={false} /> },
+  { kind: 'switch', label: 'Switch', model: <Switch closed={false} toggle={() => {}} /> },
+  { kind: 'wire', label: 'Wire', model: (
+    <group position={[0, 0.19, -0.05]} rotation={[1.02, 0, 0]}>
+      {[0.28, 0.33, 0.38].map((radius) => (
+        <mesh key={radius} castShadow>
+          <torusGeometry args={[radius, 0.023, 9, 36]} />
+          <meshStandardMaterial color="#dc6049" roughness={0.7} />
+        </mesh>
+      ))}
+    </group>
+  ) },
+  { kind: 'meter', label: 'Multimeter', model: (
+    <group rotation={[-0.46, 0, 0]}>
+      <RoundedBox position={[0, 0.4, -0.15]} args={[0.63, 0.72, 0.22]} radius={0.05} castShadow>
+        <meshStandardMaterial color="#d39e40" />
+      </RoundedBox>
+      <RoundedBox position={[0, 0.54, -0.02]} args={[0.49, 0.24, 0.04]} radius={0.02}>
+        <meshStandardMaterial color="#314241" />
+      </RoundedBox>
+    </group>
+  ) },
+  { kind: 'resistor', label: 'Resistor', model: <Resistor /> },
+  { kind: 'led', label: 'LED', model: <Led /> },
+] as const;
+
+function ToolShelf({ active, hasMeter, dispatch, labels }: {
+  active: boolean; hasMeter: boolean; dispatch: (action: BenchAction) => void;
+  labels: RefObject<HTMLDivElement>;
+}) {
+  return (
+    <group position={[3.07, 0, -5.15]}>
+      {shelfItems.map(({ kind, label, model }, index) => {
+        const y = index < 4 ? 2.62 : 1.77;
+        const disabled = kind === 'meter' && hasMeter;
+        const add = () => {
+          if (disabled) return;
+          dispatch(kind === 'meter' ? { type: 'add_meter' } : { type: 'add', items: [kind] });
+        };
+        return (
+          <group key={kind} position={[(index % 4 - 1.5) * 0.86, y, 0.09]}>
+            <group position={[0, 0.06, 0]} scale={0.48}>{model}</group>
+            {active && <>
+              <mesh position={[0, 0.37, 0.24]} onClick={(event) => { event.stopPropagation(); add(); }}>
+                <boxGeometry args={[0.79, 0.72, 0.39]} />
+                <meshBasicMaterial visible={false} />
+              </mesh>
+              <Html portal={labels} center position={[0, -0.022, 0.34]} zIndexRange={[8, 7]}>
+                <button type="button" className="shelf-tool" aria-label={`Take ${label.toLowerCase()} from shelf`}
+                  disabled={disabled} onClick={add}>{label}</button>
+              </Html>
+            </>}
+          </group>
+        );
+      })}
+    </group>
+  );
+}
 
 function Fallback() {
   return <div className="bench-fallback">The 3D view is unavailable. Use the commands and component status to run the circuit.</div>;
@@ -387,9 +523,11 @@ export function BenchScene({ bench, readings, meterDisplay, dispatch }: {
   bench: PlayableBench; readings: ReadonlyMap<string, Reading>; meterDisplay: string; dispatch: (action: BenchAction) => void;
 }) {
   const [lost, setLost] = useState(false);
+  const shelfLabels = useRef<HTMLDivElement>(null!);
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   return (
-    <div className="bench-scene" data-view={bench.view}>
+    <div className="bench-scene" data-view={bench.view} data-location={bench.location}>
+      <div ref={shelfLabels} className="shelf-labels" />
       <CanvasBoundary>
         {lost ? <Fallback /> : (
           <Canvas shadows dpr={[1, 1.6]} camera={{ fov: 46, near: 0.08, far: 38 }}
@@ -397,10 +535,12 @@ export function BenchScene({ bench, readings, meterDisplay, dispatch }: {
             onCreated={({ gl }) => {
               gl.domElement.addEventListener('webglcontextlost', () => setLost(true), { once: true });
             }}>
-            <CameraRig view={bench.view} />
+            <CameraRig view={bench.view} location={bench.location} />
             <Workshop />
+            <ToolShelf active={bench.location === 'shelf'} hasMeter={Boolean(bench.meter)} dispatch={dispatch} labels={shelfLabels} />
             {bench.circuit.parts.map((part, slot) => (
-              <Fixture key={part.id} part={part} slot={slot} powered={readings.get(part.id)?.state === 'powered'}
+              <Fixture key={part.id} part={part} slot={slot} reading={readings.get(part.id)} overlays={bench.overlays}
+                inspected={bench.location === 'bench' && bench.inspectedPartId === part.id}
                 selecting={Boolean(bench.selected || bench.meter?.selected)} reduceMotion={reduceMotion} dispatch={dispatch} />
             ))}
             {bench.circuit.wires.map((wire, slot) =>

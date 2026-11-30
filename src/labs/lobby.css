@@ -1,0 +1,183 @@
+.lobby,
+.chemistry-page {
+  min-height: 100svh;
+  background: radial-gradient(ellipse at 51% -20%, #273751 0%, #141c30 38%, #0b101c 74%);
+  color: #f6f5f3;
+}
+.lab-route:focus { outline: none; }
+
+.lobby {
+  padding: 1.5rem clamp(1.2rem, 5vw, 5rem) 2.5rem;
+}
+
+.lobby-header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; max-width: 77rem; margin-inline: auto; }
+.lobby-brand {
+  display: flex;
+  gap: 0.62rem;
+  align-items: center;
+  font-size: 1.43rem;
+  font-weight: 800;
+  letter-spacing: -0.06em;
+}
+
+.lobby-brand-mark {
+  display: grid;
+  width: 2rem;
+  height: 2rem;
+  place-items: center;
+  border: 1px solid #83c7ae;
+  border-radius: 0.62rem;
+  font-size: 1.25rem;
+  color: #a7eacb;
+  background: #243c43;
+}
+
+.lobby-intro {
+  margin: clamp(1.85rem, 4.8vh, 3.75rem) auto 1.4rem;
+  text-align: center;
+}
+
+.lobby-intro h1 {
+  margin: 0;
+  font-size: clamp(2.75rem, 5.8vw, 5.55rem);
+  font-weight: 780;
+  line-height: 0.99;
+  letter-spacing: -0.061em;
+  word-spacing: 0.07em;
+}
+
+.lobby-intro em {
+  color: #a7ead0;
+  font-family: Georgia, serif;
+  font-weight: 400;
+  letter-spacing: -0.06em;
+}
+
+.lobby-intro p {
+  margin: 0.95rem 0 0;
+  color: #c3cadd;
+}
+
+.lobby-labs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  max-width: 77rem;
+  margin-inline: auto;
+}
+
+.lobby-card {
+  position: relative;
+  display: grid;
+  align-items: end;
+  isolation: isolate;
+  min-height: clamp(17.8rem, 39vh, 24.5rem);
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--lab-accent) 45%, #162238);
+  border-radius: 1.15rem;
+  color: #fff;
+  background: var(--lab-background);
+  text-decoration: none;
+  transition: border-color 160ms, transform 160ms;
+}
+
+.lobby-card-circuit { --lab-accent: #f6bf7c; --lab-background: #37271d; --lab-image: url('/labs-art/circuit.webp'); }
+.lobby-card-chemistry { --lab-accent: #abefd0; --lab-background: #163b32; --lab-image: url('/labs-art/chemistry.webp'); }
+.lobby-card-physics { --lab-accent: #c4c4ff; --lab-background: #252f62; --lab-image: url('/labs-art/physics.webp'); }
+
+.lobby-card-art {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background: linear-gradient(0deg, #080b14 0%, #080b14ed 13%, #080b1480 45%, transparent 73%),
+    var(--lab-image) center 29% / cover;
+}
+
+.lobby-card:hover,
+.lobby-card:focus-visible {
+  border-color: var(--lab-accent);
+  transform: translateY(-0.18rem);
+}
+
+.lobby-card:focus-visible,
+.lab-home-link:focus-visible { outline: 2px solid #e4f4ed; outline-offset: 4px; }
+
+.lobby-card-body {
+  display: grid;
+  justify-items: start;
+  gap: 0.43rem;
+  padding: clamp(0.95rem, 2.1vw, 1.65rem);
+}
+
+.lobby-card-title { font-size: clamp(1.48rem, 2.45vw, 2.22rem); font-weight: 775; letter-spacing: -0.045em; }
+.lobby-card-description { min-height: 2.85em; color: #e0e2e9; line-height: 1.4; }
+.lobby-card-action {
+  margin-top: 0.34rem;
+  padding: 0.38rem 0.75rem;
+  border: 1px solid color-mix(in srgb, var(--lab-accent) 60%, #182337);
+  border-radius: 0.48rem;
+  background: #101624b3;
+  color: var(--lab-accent);
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.lab-voice {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  padding: 0.67rem;
+  border: 1px solid #34465c;
+  border-radius: 0.85rem;
+  color: #eef4fa;
+  background: #151f31;
+}
+
+.lobby > .lab-voice { max-width: 75.66rem; margin: 0 auto 1.05rem; }
+.lab-voice-state { flex: 1 1 17rem; display: flex; align-items: center; gap: 0.68rem; padding-inline: 0.48rem; }
+.lab-voice-state strong { display: block; font-size: 0.95rem; }
+.lab-voice-state p { margin: 0.17rem 0 0; color: #c5d4e5; font-size: 0.9rem; }
+.lab-voice-indicator { flex: 0 0 0.56rem; height: 0.56rem; border-radius: 50%; background: #93a6b8; }
+.lab-voice-indicator[data-phase='waiting'] { background: #f6c780; }
+.lab-voice-indicator[data-phase='listening'] { background: #abe9c9; box-shadow: 0 0 0 0.24rem #abe9c92f; }
+.lab-voice .lab-voice-toggle { background: #a6e9cf; border-color: #a6e9cf; color: #102d25; font-weight: 750; }
+.lab-voice .lab-voice-toggle[aria-pressed='true'] { color: #d6f8e7; background: #243e42; border-color: #7ac5ab; }
+.lab-voice .lab-voice-speak { background: #1c2c44; color: #e4ecf8; }
+.lab-voice button:disabled { opacity: 0.55; cursor: default; }
+.lab-voice-modes { display: flex; gap: 0.3rem; }
+.lab-voice-modes button { font-size: 0.85rem; padding-inline: 0.5rem; }
+.lab-voice-modes [aria-pressed='true'] { color: #162e27; background: #ace6cc; }
+.lab-voice-network { flex-basis: 100%; padding-inline: 0.48rem; color: #d5e1e9; }
+.lab-voice-type { flex-basis: 100%; padding-inline: 0.48rem; color: #c5d4e5; font-size: 0.89rem; }
+.lab-voice-type summary { width: fit-content; cursor: pointer; }
+.lab-voice-type form { display: flex; align-items: stretch; flex-wrap: wrap; gap: 0.55rem; margin-top: 0.5rem; }
+.lab-voice-type input { flex: 1; min-width: min(12rem, 100%); padding: 0.45rem 0.6rem; border: 1px solid #4a6180; border-radius: 0.5rem; background: #10192a; color: inherit; font: inherit; }
+.lab-visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+.lab-navigation-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: start;
+  gap: 0.8rem;
+  width: min(78rem, calc(100% - 2.4rem));
+  margin-inline: auto;
+  padding-top: 1rem;
+}
+
+.lab-home-link { display: inline-block; padding: 0.72rem 0.9rem; border: 1px solid #4a657e; border-radius: 0.58rem; background: #1a283c; color: #f0f8fc; text-decoration: none; font-weight: 650; }
+.lab-home-link:hover { border-color: #9bdecf; }
+.lab-navigation-bar .lab-voice { flex: 0 1 36rem; }
+@media (max-width: 48rem) {
+  .lobby-labs { grid-template-columns: 1fr; }
+  .lobby-card { min-height: 17rem; }
+  .lobby-card-description { min-height: 0; }
+  .lobby-break { display: none; }
+  .lobby-card-art { background-position: center 31%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lobby-card { transition: none; }
+  .lobby-card:hover, .lobby-card:focus-visible { transform: none; }
+}

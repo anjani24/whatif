@@ -3,6 +3,8 @@ import {
   advancePlayback, BALL_PRESETS, compareWorlds, type BallId,
 } from './simulation/experiment';
 import type { ProjectileFlight } from './physics/projectile';
+import type { LabOperation, LabPageProps } from './labs/contract';
+import { cleanVoice, useLabVoiceHandler, voiceNumber } from './labs/useLabVoiceHandler';
 
 const TrajectoryScene = lazy(() => import('./simulation/TrajectoryScene')
   .then(({ TrajectoryScene }) => ({ default: TrajectoryScene })));
@@ -18,13 +20,14 @@ function shotStatus(flight: ProjectileFlight, playback: Playback) {
   return playback.time >= flight.flightTime ? 'Landed' : 'In flight';
 }
 
-export function App() {
+export function App({ navigation }: Partial<LabPageProps> = {}) {
   const [speed, setSpeed] = useState(20);
   const [angle, setAngle] = useState(45);
   const [ball, setBall] = useState<BallId>('cricket');
   const [rate, setRate] = useState(1);
   const [playback, setPlayback] = useState(ready);
   const [vrSession, setVRSession] = useState<XRSession | null>(null);
+  const [view, setView] = useState<'terrain' | 'side'>('terrain');
   const worlds = useMemo(() => compareWorlds(speed, angle, ball), [speed, angle, ball]);
   const [earth, moon] = worlds;
   const duration = moon.flight.flightTime;
@@ -62,6 +65,72 @@ export function App() {
     });
   }
 
+  function apply({ action, target, value }: LabOperation) {
+    switch (action) {
+      case 'launch': replay(); return 'Launched the shot.';
+      case 'pause':
+        if (playback.phase !== 'running') return 'The shot isn’t running.';
+        togglePlayback();
+        return 'Shot paused.';
+      case 'resume':
+        if (playback.phase !== 'paused') return 'There’s no paused shot.';
+        togglePlayback();
+        return 'Shot resumed.';
+      case 'reset': setPlayback(ready); return 'Shot reset.';
+      case 'speed':
+        if (value !== undefined && Number.isInteger(value) && value >= 5 && value <= 40) {
+          setSpeed(value); setPlayback(ready); return `Launch speed set to ${value} meters per second.`;
+        }
+        return undefined;
+      case 'angle':
+        if (value !== undefined && Number.isInteger(value) && value >= 0 && value <= 90) {
+          setAngle(value); setPlayback(ready); return `Launch angle set to ${value} degrees.`;
+        }
+        return undefined;
+      case 'ball':
+        if (target === 'tennis' || target === 'cricket' || target === 'football') {
+          setBall(target); return `Selected ${BALL_PRESETS[target].name}.`;
+        }
+        return undefined;
+      case 'rate':
+        if (value !== undefined && rates.includes(value)) { setRate(value); return `Playback speed set to ${value}×.`; }
+        return undefined;
+      case 'view':
+        if (target === 'side' || target === 'terrain') { setView(target); return `Opened ${target} view.`; }
+        return undefined;
+      case 'exit_vr':
+        if (!vrSession) return 'There is no active VR session.';
+        void vrSession.end().catch(() => undefined);
+        return 'Closing the VR session.';
+      case 'read':
+        return [earth, moon].map(({ name, flight }) => `${name}: ${flight.range.toFixed(2)} meters, ${flight.flightTime.toFixed(2)} seconds in the air.`).join(' ');
+    }
+  }
+
+  useLabVoiceHandler(navigation, {
+    inspect: () => ({ speed, angle, ball, rate, view, phase: playback.phase, speedRange: [5, 40],
+      angleRange: [0, 90], balls: Object.keys(BALL_PRESETS), rates, views: ['side', 'terrain'], measurements: apply({ action: 'read' }) }),
+    apply,
+    command: (raw) => {
+      const text = cleanVoice(raw);
+      if (/^(?:launch|throw|shoot|replay|start)(?: (?:the )?(?:ball|shot|simulation))?$/.test(text)) return apply({ action: 'launch' });
+      if (/^(pause|resume|reset)(?: (?:the )?(?:shot|simulation))?$/.test(text)) return apply({ action: text.split(' ')[0] });
+      if (/^(?:read|compare|show) (?:the )?(?:results|shots|distances)$/.test(text)) return apply({ action: 'read' });
+      if (text === 'exit vr') return apply({ action: 'exit_vr' });
+      if (text === 'enter vr') return 'Use Enter VR on a supported headset to start the browser’s VR session.';
+      const camera = /^(?:(?:show|open|switch to) (?:the )?)?(side|terrain) view$/.exec(text);
+      if (camera) return apply({ action: 'view', target: camera[1] });
+      const nextBall = /^(?:(?:use|choose|select) (?:a |the )?|set (?:the )?ball to )(tennis|cricket|football)(?: ball)?$/.exec(text);
+      if (nextBall) return apply({ action: 'ball', target: nextBall[1] });
+      const setting = /^(?:set|change) (?:the )?(?:launch )?(playback speed|playback rate|speed|angle) to (.+?)(?: (?:meters per second|m\/s|degrees?|times|x))?$/.exec(text);
+      if (setting) {
+        const action = setting[1].startsWith('playback') ? 'rate' : setting[1];
+        return apply({ action, value: voiceNumber(setting[2].replace(/[×x]$/, '')) })
+          ?? 'Use 5–40 m/s for launch speed, 0–90 degrees for angle, or 0.25×, 0.5×, 1×, or 2× for playback.';
+      }
+    },
+  });
+
   const playbackLabel = {
     ready: 'Launch', running: 'Pause', paused: 'Resume', finished: 'Replay',
   }[playback.phase];
@@ -85,7 +154,7 @@ export function App() {
           </div>
           <Suspense fallback={<div className="scene"><p className="scene-fallback">Loading 3D view…</p></div>}>
             <TrajectoryScene worlds={worlds} ball={ball} time={playback.time}
-              onVRSession={setVRSession} onReplay={replay} />
+              onVRSession={setVRSession} onReplay={replay} view={view} onView={setView} />
           </Suspense>
           <div className="playback">
             <div className="playback-buttons">

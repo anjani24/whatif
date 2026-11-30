@@ -1,5 +1,7 @@
 export type Part =
-  | { id: string; kind: 'battery' | 'bulb' | 'fan' }
+  | { id: string; kind: 'battery'; voltage?: number }
+  | { id: string; kind: 'bulb' | 'fan' | 'led' }
+  | { id: string; kind: 'resistor'; ohms: number }
   | { id: string; kind: 'switch'; closed: boolean };
 
 /** Contact 0 is positive on batteries. The other parts have two generic contacts. */
@@ -12,10 +14,17 @@ export const DC_PRESETS = {
   batteryResistance: 0.25,
   bulbResistance: 12,
   fanResistance: 24,
+  ledForwardVoltage: 2,
+  ledOnResistance: 5,
+  ledMaxCurrent: 0.020,
 } as const;
+export const RESISTOR_PRESETS = [10, 22, 47, 100, 220, 330, 1000] as const;
+export const BATTERY_RANGE = { min: 1, max: 12, step: 0.5 } as const;
+export const batteryVoltage = (part: Extract<Part, { kind: 'battery' }>) => part.voltage ?? DC_PRESETS.batteryVoltage;
+const LED_OFF_RESISTANCE = 10_000_000;
 
 export type Reading = {
-  state: 'open' | 'closed' | 'off' | 'powered' | 'idle' | 'supplying' | 'receiving' | 'short-protected';
+  state: 'open' | 'closed' | 'off' | 'powered' | 'overloaded' | 'idle' | 'supplying' | 'receiving' | 'short-protected';
   /** Contact 0 minus contact 1, or null if the contacts have no shared voltage reference. */
   voltageV: number | null;
   /** Positive for battery output or load flow from 0 to 1. Null for an ideal closed switch. */
@@ -106,6 +115,24 @@ function solveVoltages(nodeCount: number, branches: Branch[]) {
   return { values: solveMatrix(matrix), islands };
 }
 
+function solveWithLeds(nodeCount: number, branches: Branch[], leds: Omit<Branch, 'resistance' | 'sourceV'>[]) {
+  // Test the piecewise-linear states of the LEDs. The bench supports at most eight parts.
+  // A high off resistance provides a voltage reference for otherwise floating nodes.
+  for (let mask = 0; mask < 2 ** leds.length; mask += 1) {
+    const active = leds.map((_, index) => Math.floor(mask / 2 ** index) % 2 === 1);
+    const result = solveVoltages(nodeCount, [...branches, ...leds.map(({ a, b }, index) => ({
+      a, b,
+      resistance: active[index] ? DC_PRESETS.ledOnResistance : LED_OFF_RESISTANCE,
+      sourceV: active[index] ? DC_PRESETS.ledForwardVoltage : 0,
+    }))]);
+    if (leds.every(({ a, b }, index) => {
+      const bias = result.values[a] - result.values[b] - DC_PRESETS.ledForwardVoltage;
+      return active[index] ? bias >= -TOLERANCE : bias <= TOLERANCE;
+    })) return result;
+  }
+  throw new Error('Could not solve the LED circuit.');
+}
+
 /**
  * Steady-state DC model. Wires and closed switches are ideal conductors.
  * Bulbs and fans use fixed resistance approximations. A directly shorted
@@ -149,20 +176,23 @@ export function solveCircuit({ parts, wires }: Circuit) {
 
   const terminals = parts.map((_, index) => ({ a: node(index * 2), b: node(index * 2 + 1) }));
   const branches: Branch[] = [];
+  const leds: { a: number; b: number }[] = [];
   const shortedBatteries: string[] = [];
   parts.forEach((part, index) => {
     const { a, b } = terminals[index];
     if (part.kind === 'switch') return;
     if (part.kind === 'battery') {
       if (a === b) shortedBatteries.push(part.id);
-      else branches.push({ a, b, resistance: DC_PRESETS.batteryResistance, sourceV: DC_PRESETS.batteryVoltage });
+      else branches.push({ a, b, resistance: DC_PRESETS.batteryResistance, sourceV: batteryVoltage(part) });
       return;
     }
-    const resistance = part.kind === 'bulb' ? DC_PRESETS.bulbResistance : DC_PRESETS.fanResistance;
+    if (part.kind === 'led') { leds.push({ a, b }); return; }
+    const resistance = part.kind === 'resistor' ? part.ohms
+      : part.kind === 'bulb' ? DC_PRESETS.bulbResistance : DC_PRESETS.fanResistance;
     branches.push({ a, b, resistance, sourceV: 0 });
   });
 
-  const { values, islands } = solveVoltages(nodeIds.size, branches);
+  const { values, islands } = solveWithLeds(nodeIds.size, branches, leds);
   const readings = new Map<string, Reading>();
   parts.forEach((part, index) => {
     const { a, b } = terminals[index];
@@ -170,11 +200,15 @@ export function solveCircuit({ parts, wires }: Circuit) {
     if (part.kind === 'switch') {
       readings.set(part.id, { state: part.closed ? 'closed' : 'open', voltageV, currentA: part.closed ? null : 0 });
     } else if (part.kind === 'battery') {
-      const currentA = a === b ? 0 : clean((DC_PRESETS.batteryVoltage - (voltageV ?? 0)) / DC_PRESETS.batteryResistance);
+      const currentA = a === b ? 0 : clean((batteryVoltage(part) - (voltageV ?? 0)) / DC_PRESETS.batteryResistance);
       const state = a === b ? 'short-protected' : currentA > 0 ? 'supplying' : currentA < 0 ? 'receiving' : 'idle';
       readings.set(part.id, { state, voltageV, currentA });
+    } else if (part.kind === 'led') {
+      const currentA = clean(Math.max(0, ((voltageV ?? 0) - DC_PRESETS.ledForwardVoltage) / DC_PRESETS.ledOnResistance));
+      readings.set(part.id, { state: currentA > DC_PRESETS.ledMaxCurrent ? 'overloaded' : currentA > 0 ? 'powered' : 'off', voltageV, currentA });
     } else {
-      const resistance = part.kind === 'bulb' ? DC_PRESETS.bulbResistance : DC_PRESETS.fanResistance;
+      const resistance = part.kind === 'resistor' ? part.ohms
+        : part.kind === 'bulb' ? DC_PRESETS.bulbResistance : DC_PRESETS.fanResistance;
       const currentA = clean((voltageV ?? 0) / resistance);
       readings.set(part.id, { state: currentA === 0 ? 'off' : 'powered', voltageV, currentA });
     }
@@ -186,5 +220,9 @@ export function solveCircuit({ parts, wires }: Circuit) {
     return islands.find(a) === islands.find(b) ? clean(values[a] - values[b]) : null;
   }
 
-  return { readings, shortedBatteries, voltageBetween };
+  function sameNode(first: Contact, second: Contact) {
+    return node(contactIndex(first)!) === node(contactIndex(second)!);
+  }
+
+  return { readings, shortedBatteries, voltageBetween, sameNode };
 }

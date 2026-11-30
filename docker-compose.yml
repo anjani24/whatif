@@ -1,0 +1,41 @@
+services:
+  gateway:
+    build:
+      context: .
+      target: gateway
+    ports:
+      - "3000:3000"
+  circuit:
+    build:
+      context: .
+      target: lab
+      args:
+        LAB: circuit
+  chemistry:
+    build:
+      context: .
+      target: lab
+      args:
+        LAB: chemistry
+  physics:
+    build:
+      context: .
+      target: lab
+      args:
+        LAB: physics
+  junior:
+    build:
+      context: .
+      target: lab
+      args:
+        LAB: junior
+  voice:
+    profiles: ["voice"]
+    build:
+      context: .
+      target: voice
+    environment:
+      GOOGLE_CLOUD_PROJECT: ${GOOGLE_CLOUD_PROJECT:-}
+      GOOGLE_CLOUD_LOCATION: ${GOOGLE_CLOUD_LOCATION:-us-central1}
+      WHATIF_GEMINI_MODEL: ${WHATIF_GEMINI_MODEL:-gemini-3.8-live}
+      WHATIF_LIVE_ORIGIN: ${WHATIF_LIVE_ORIGIN:-}

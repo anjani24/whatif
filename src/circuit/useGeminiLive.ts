@@ -6,7 +6,11 @@ type LiveStatus = { phase: Phase; heard: string; reply: string; error: string; a
 type ToolResult = { status: string; message: string };
 type Tool = (name: string, args: unknown) => ToolResult;
 type Capture = { stream: MediaStream; source: MediaStreamAudioSourceNode; node: AudioWorkletNode;
-  sink: GainNode; timer: number; flushTimer?: number };
+  sink: GainNode; timer: number; started: number; lastSpeech: number; speechFrames: number;
+  noise: number; packets: ArrayBuffer[]; flushTimer?: number };
+const listenLimit = 14_000;
+const silenceLimit = 950;
+const initialSilenceLimit = 5_000;
 
 const initial: LiveStatus = { phase: 'idle', heard: '', reply: '', error: '', actionResult: '' };
 const genericError = 'Gemini Live is unavailable. Cursor, typed commands and basic voice are still available.';
@@ -25,8 +29,9 @@ class LiveVoice {
   private playbackTime = 0;
   private sources = new Set<AudioBufferSourceNode>();
   private toolResults = new Map<string, ToolResult>();
+  private textTimer?: number;
 
-  constructor(private publish: (status: LiveStatus) => void, private tool: Tool) {}
+  constructor(private publish: (status: LiveStatus) => void, private tool: Tool, private scope: string) {}
 
   private update(update: Partial<LiveStatus>) {
     this.status = { ...this.status, ...update };
@@ -68,13 +73,14 @@ class LiveVoice {
     if (!event || typeof event !== 'object') return;
     if (event.type === 'heard' && typeof event.text === 'string') this.update({ heard: appendText(this.status.heard, event.text) });
     if (event.type === 'reply' && typeof event.text === 'string') this.update({ reply: appendText(this.status.reply, event.text) });
-    if (event.type === 'turn_done') this.update({
-      phase: 'idle', actionResult: this.status.actionResult || 'No bench changes this turn.',
-    });
+    if (event.type === 'turn_done') {
+      window.clearTimeout(this.textTimer);
+      this.update({ phase: 'idle', actionResult: this.status.actionResult || 'No bench changes this turn.' });
+    }
     if (event.type === 'tool' && this.status.phase === 'thinking' && typeof event.id === 'string' && typeof event.name === 'string') {
       const result = this.toolResults.get(event.id) ?? this.tool(event.name, event.args);
       this.toolResults.set(event.id, result);
-      if (event.name === 'edit_bench') this.update({ actionResult: result.message });
+      if (event.name !== 'inspect_bench' && event.name !== 'inspect_lab') this.update({ actionResult: result.message });
       this.dispatch({ type: 'tool_result', id: event.id, result });
     }
   }
@@ -94,6 +100,7 @@ class LiveVoice {
 
     const url = new URL('/api/live/ws', location.href);
     url.protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    url.searchParams.set('lab', this.scope);
     const socket = new WebSocket(url);
     socket.binaryType = 'arraybuffer';
     this.socket = socket;
@@ -129,6 +136,30 @@ class LiveVoice {
     });
   }
 
+  preparePlayback() {
+    if (!window.AudioContext) return;
+    const audio = this.audio ??= new AudioContext();
+    void audio.resume().catch(() => undefined);
+  }
+
+  async sendText(text: string) {
+    if (this.status.phase !== 'idle') return;
+    this.update({ ...initial, phase: 'connecting', heard: text });
+    this.haltPlayback();
+    const generation = ++this.generation;
+    try {
+      await this.connect(generation);
+      if (generation !== this.generation) return;
+      this.update({ phase: 'thinking' });
+      this.dispatch({ type: 'text', text });
+      this.textTimer = window.setTimeout(() => {
+        this.shutdown('Gemini did not finish the command in time. Check the bench before trying again.');
+      }, 30_000);
+    } catch (error) {
+      if (generation === this.generation) this.shutdown(error instanceof Error ? error.message : genericError);
+    }
+  }
+
   async start() {
     if (this.status.phase !== 'idle') return;
     this.update({ phase: 'connecting', heard: '', reply: '', error: '', actionResult: '' });
@@ -139,7 +170,6 @@ class LiveVoice {
       if (!navigator.mediaDevices?.getUserMedia || !window.AudioWorkletNode) throw new Error('Live microphone audio requires a supported browser on localhost or HTTPS.');
       const audio = this.audio ??= new AudioContext();
       await audio.resume();
-      await this.connect(generation);
       if (generation !== this.generation) return;
       if (!this.workletLoaded) {
         await audio.audioWorklet.addModule(workletUrl);
@@ -155,16 +185,24 @@ class LiveVoice {
       const node = new AudioWorkletNode(audio, 'bench-pcm', { channelCount: 1 });
       const sink = audio.createGain();
       sink.gain.value = 0;
-      const capture = { stream, source, node, sink, timer: window.setTimeout(() => this.stop(), 12_000) };
+      const capture: Capture = { stream, source, node, sink, started: performance.now(), lastSpeech: 0,
+        speechFrames: 0, noise: 0.003, packets: [], timer: 0 };
       this.capture = capture;
       node.port.onmessage = (event: MessageEvent) => {
         if (this.capture !== capture) return;
-        if (event.data === 'finished') { this.finish(capture); return; }
-        if (event.data instanceof ArrayBuffer && this.socket?.readyState === WebSocket.OPEN) this.socket.send(event.data);
+        if (event.data === 'finished') { void this.finish(capture); return; }
+        if (event.data instanceof ArrayBuffer) this.capturePacket(capture, event.data);
       };
       node.onprocessorerror = () => this.shutdown('The microphone stream failed. Try again or use local controls.');
-      this.dispatch({ type: 'start' });
       source.connect(node).connect(sink).connect(audio.destination);
+      capture.timer = window.setInterval(() => {
+        const now = performance.now();
+        if (!capture.lastSpeech && now - capture.started >= initialSilenceLimit) {
+          this.shutdown('I didn’t hear speech. Tap Speak to try again.');
+        } else if (capture.lastSpeech && (now - capture.lastSpeech >= silenceLimit || now - capture.started >= listenLimit)) {
+          this.stop();
+        }
+      }, 100);
       this.update({ phase: 'listening' });
     } catch (error) {
       stream?.getTracks().forEach((track) => track.stop());
@@ -175,21 +213,39 @@ class LiveVoice {
     }
   }
 
-  stop() {
+  private capturePacket(capture: Capture, packet: ArrayBuffer) {
+    capture.packets.push(packet);
+    if (this.status.phase !== 'listening') return;
+    const samples = new Int16Array(packet);
+    let energy = 0;
+    for (const sample of samples) energy += (sample / 32768) ** 2;
+    const level = Math.sqrt(energy / samples.length);
+    const threshold = Math.max(0.009, Math.min(0.045, capture.noise * 3 + 0.003));
+    if (level >= threshold) {
+      capture.speechFrames += 1;
+      if (capture.speechFrames >= 2 || capture.lastSpeech) capture.lastSpeech = performance.now();
+    } else {
+      capture.speechFrames = 0;
+      if (!capture.lastSpeech) capture.noise = capture.noise * 0.97 + level * 0.03;
+    }
+    if (!capture.lastSpeech && capture.packets.length > 8) capture.packets.shift();
+  }
+
+  private stop() {
     const capture = this.capture;
     if (!capture || this.status.phase !== 'listening') return;
-    window.clearTimeout(capture.timer);
+    window.clearInterval(capture.timer);
     this.update({ phase: 'thinking' });
     capture.stream.getTracks().forEach((track) => track.stop());
     capture.node.port.postMessage('finish');
-    capture.flushTimer = window.setTimeout(() => this.finish(capture), 300);
+    capture.flushTimer = window.setTimeout(() => void this.finish(capture), 150);
   }
 
   private stopCapture() {
     const capture = this.capture;
     if (!capture) return;
     this.capture = null;
-    window.clearTimeout(capture.timer);
+    window.clearInterval(capture.timer);
     window.clearTimeout(capture.flushTimer);
     capture.stream.getTracks().forEach((track) => track.stop());
     capture.node.port.onmessage = null;
@@ -198,14 +254,29 @@ class LiveVoice {
     capture.sink.disconnect();
   }
 
-  private finish(capture: Capture) {
+  private async finish(capture: Capture) {
     if (this.capture !== capture) return;
+    const { packets } = capture;
     this.stopCapture();
-    this.dispatch({ type: 'end' });
+    const generation = this.generation;
+    try {
+      await this.connect(generation);
+      if (generation !== this.generation || this.socket?.readyState !== WebSocket.OPEN) return;
+      this.toolResults.clear();
+      this.dispatch({ type: 'start' });
+      for (const packet of packets) this.socket.send(packet);
+      this.dispatch({ type: 'end' });
+      this.textTimer = window.setTimeout(() => {
+        this.shutdown('Gemini did not finish the command in time. Check the lab before trying again.');
+      }, 30_000);
+    } catch (error) {
+      if (generation === this.generation) this.shutdown(error instanceof Error ? error.message : genericError);
+    }
   }
 
   shutdown(error = '', publish = true) {
     ++this.generation;
+    window.clearTimeout(this.textTimer);
     this.stopCapture();
     this.haltPlayback();
     const socket = this.socket;
@@ -218,14 +289,20 @@ class LiveVoice {
   }
 }
 
-export function useGeminiLive(tool: Tool) {
+export function useGeminiLive(tool: Tool, scope = 'circuit') {
   const [status, setStatus] = useState(initial);
   const client = useRef<LiveVoice | null>(null);
-  useEffect(() => () => client.current?.shutdown('', false), []);
+  const latestTool = useRef(tool);
+  latestTool.current = tool;
+  useEffect(() => () => { client.current?.shutdown('', false); client.current = null; }, [scope]);
+
+  function session() {
+    return client.current ??= new LiveVoice(setStatus, (name, args) => latestTool.current(name, args), scope);
+  }
 
   function toggle() {
-    const current = client.current ??= new LiveVoice(setStatus, tool);
-    if (status.phase === 'listening') current.stop();
+    const current = session();
+    if (status.phase !== 'idle') current.shutdown();
     else void current.start();
   }
 
@@ -234,5 +311,13 @@ export function useGeminiLive(tool: Tool) {
     setStatus(initial);
   }
 
-  return { ...status, toggle, close };
+  function preparePlayback() {
+    session().preparePlayback();
+  }
+
+  function sendText(text: string) {
+    return session().sendText(text);
+  }
+
+  return { ...status, toggle, close, preparePlayback, sendText };
 }
