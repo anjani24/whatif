@@ -1,5 +1,4 @@
-import { StrictMode, useRef, useState } from 'react';
-import type { KeyboardEvent } from 'react';
+import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { AlphabetToyBox, ColorBowl, CountingBench } from './Stations';
 import { useJuniorAudio } from './useJuniorAudio';
@@ -113,6 +112,7 @@ function JuniorLab() {
     </main>
   );
 }
+import JuniorLab from './JuniorLab';
 
 const root = document.getElementById('root');
 if (root) createRoot(root).render(<StrictMode><JuniorLab /></StrictMode>);

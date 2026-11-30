@@ -1,7 +1,6 @@
-import { editBench, PART_LIMIT, WIRE_LIMIT, partName, readMeter, wireColor, type ItemKind, type PlayableBench } from './playableBench.ts';
-import { solveCircuit } from './sandbox.ts';
+import { BENCH_ITEMS, editBench, OVERLAY_LAYERS, PART_LIMIT, WIRE_LIMIT, partName, readMeter, terminalName, wireColor, type ItemKind, type PlayableBench } from './playableBench.ts';
+import { BATTERY_RANGE, RESISTOR_PRESETS, batteryVoltage, solveCircuit } from './sandbox.ts';
 
-const kinds: readonly ItemKind[] = ['battery', 'bulb', 'fan', 'switch', 'wire'];
 export const MAX_LIVE_ACTIONS = 48;
 
 export function liveSnapshot(bench: PlayableBench, revision: number) {
@@ -9,11 +8,14 @@ export function liveSnapshot(bench: PlayableBench, revision: number) {
   return {
     revision,
     view: bench.view,
+    location: bench.location,
+    overlays: bench.overlays,
+    inspectedPartId: bench.inspectedPartId,
     limits: { parts: PART_LIMIT, wires: WIRE_LIMIT },
     nextNumbers: bench.nextNumbers,
     parts: bench.circuit.parts.map((part) => ({
-      ...part, label: partName(part), reading: readings.get(part.id),
-      terminals: part.kind === 'battery' ? ['positive', 'negative'] : ['A', 'B'],
+      ...part, ...(part.kind === 'battery' ? { voltage: batteryVoltage(part) } : {}),
+      label: partName(part), reading: readings.get(part.id), terminals: [terminalName(part, 0), terminalName(part, 1)],
     })),
     wires: bench.circuit.wires.map((wire) => ({ ...wire, color: wireColor(wire.id, bench).name })),
     selected: bench.selected,
@@ -56,7 +58,7 @@ export function applyLiveEdit(bench: PlayableBench, revision: number, request: u
       switch (action.op) {
         case 'add': {
           const { kind, count } = action;
-          if (typeof kind !== 'string' || !kinds.includes(kind as ItemKind)
+          if (typeof kind !== 'string' || !BENCH_ITEMS.includes(kind as ItemKind)
             || typeof count !== 'number' || !Number.isSafeInteger(count) || count < 1 || count > WIRE_LIMIT) {
             validationError('Choose a supported part and a positive whole-number count.');
           }
@@ -106,6 +108,23 @@ export function applyLiveEdit(bench: PlayableBench, revision: number, request: u
         case 'reset':
           next = editBench(next, { type: 'reset' }).bench;
           break;
+        case 'set_voltage':
+        case 'set_resistance': {
+          const { partId, value } = action;
+          if (typeof partId !== 'string' || typeof value !== 'number' || !Number.isFinite(value)) {
+            validationError('Choose an exact part ID and a numeric setting.');
+          }
+          const part = next.circuit.parts.find(({ id }) => id === partId);
+          if (action.op === 'set_voltage') {
+            if (part?.kind !== 'battery' || value < BATTERY_RANGE.min || value > BATTERY_RANGE.max || value % BATTERY_RANGE.step !== 0) {
+              validationError('Set an existing battery to 1–12 V in half-volt steps.');
+            }
+          } else if (part?.kind !== 'resistor' || !RESISTOR_PRESETS.some((ohms) => ohms === value)) {
+            validationError('Choose an existing resistor and a supported resistance preset.');
+          }
+          next = editBench(next, { type: action.op, partId, value }).bench;
+          break;
+        }
         case 'add_meter':
         case 'remove_meter':
           next = editBench(next, { type: action.op }).bench;
@@ -129,9 +148,28 @@ export function applyLiveEdit(bench: PlayableBench, revision: number, request: u
           next = result.bench;
           break;
         }
+        case 'location':
+          if (action.location !== 'bench' && action.location !== 'shelf') validationError('Choose the bench or the tool shelf.');
+          next = editBench(next, { type: 'location', location: action.location }).bench;
+          break;
+        case 'overlay': {
+          const layer = action.layer === 'all' ? 'all' : OVERLAY_LAYERS.find((candidate) => candidate === action.layer);
+          if (!layer || typeof action.visible !== 'boolean') validationError('Choose an overlay and whether to show it.');
+          next = editBench(next, { type: 'overlay', layer, visible: action.visible }).bench;
+          break;
+        }
+        case 'inspect':
+          if (typeof action.partId !== 'string' || !next.circuit.parts.some(({ id }) => id === action.partId)) {
+            validationError('Choose an existing part to inspect.');
+          }
+          next = editBench(next, { type: 'inspect', partId: action.partId }).bench;
+          break;
+        case 'close_inspector':
+          next = editBench(next, { type: 'inspect', partId: null }).bench;
+          break;
         case 'view':
           if (action.view !== 'pov' && action.view !== 'orbit' && action.view !== 'overhead') validationError('Choose POV, Orbit, or Overhead.');
-          if (next.view !== action.view) next = { ...next, view: action.view };
+          if (next.view !== action.view || next.location !== 'bench') next = { ...next, view: action.view, location: 'bench' };
           break;
         default:
           validationError('That operation is not available. Inspect the bench or ask a question.');

@@ -1,19 +1,17 @@
-:root {
+.junior-page {
   color-scheme: light;
   font-family: 'Arial Rounded MT Bold', 'Trebuchet MS', system-ui, sans-serif;
   color: #302441;
   background: #c7edf7;
-}
-* { box-sizing: border-box; }
-body {
   margin: 0;
-  min-height: 100vh;
+  min-height: 100svh;
   background:
     radial-gradient(ellipse 15% 7% at 12% 18%, #fff9 40%, transparent 70%),
     radial-gradient(ellipse 21% 10% at 88% 25%, #fff9 38%, transparent 70%),
     linear-gradient(170deg, #dff6fb 5%, #bcebf4 70%, #a9e6df);
 }
-button { font: inherit; color: inherit; }
+.junior-lab, .junior-lab * { box-sizing: border-box; }
+.junior-lab button { font: inherit; color: inherit; }
 .junior-lab { width: min(71rem, calc(100% - 2rem)); margin: 0 auto; padding: 1.5rem 0 2.5rem; }
 .junior-lab button {
   border: 0; border-radius: 1rem; cursor: pointer; min-height: 3.15rem;

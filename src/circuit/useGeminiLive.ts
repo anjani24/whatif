@@ -25,6 +25,7 @@ class LiveVoice {
   private playbackTime = 0;
   private sources = new Set<AudioBufferSourceNode>();
   private toolResults = new Map<string, ToolResult>();
+  private textTimer?: number;
 
   constructor(private publish: (status: LiveStatus) => void, private tool: Tool) {}
 
@@ -68,13 +69,14 @@ class LiveVoice {
     if (!event || typeof event !== 'object') return;
     if (event.type === 'heard' && typeof event.text === 'string') this.update({ heard: appendText(this.status.heard, event.text) });
     if (event.type === 'reply' && typeof event.text === 'string') this.update({ reply: appendText(this.status.reply, event.text) });
-    if (event.type === 'turn_done') this.update({
-      phase: 'idle', actionResult: this.status.actionResult || 'No bench changes this turn.',
-    });
+    if (event.type === 'turn_done') {
+      window.clearTimeout(this.textTimer);
+      this.update({ phase: 'idle', actionResult: this.status.actionResult || 'No bench changes this turn.' });
+    }
     if (event.type === 'tool' && this.status.phase === 'thinking' && typeof event.id === 'string' && typeof event.name === 'string') {
       const result = this.toolResults.get(event.id) ?? this.tool(event.name, event.args);
       this.toolResults.set(event.id, result);
-      if (event.name === 'edit_bench') this.update({ actionResult: result.message });
+      if (event.name === 'edit_bench' || event.name === 'challenge_control') this.update({ actionResult: result.message });
       this.dispatch({ type: 'tool_result', id: event.id, result });
     }
   }
@@ -127,6 +129,30 @@ class LiveVoice {
       socket.onerror = () => fail(genericError);
       socket.onclose = () => fail('Gemini Live disconnected. Your bench is still available.');
     });
+  }
+
+  preparePlayback() {
+    if (!window.AudioContext) return;
+    const audio = this.audio ??= new AudioContext();
+    void audio.resume().catch(() => undefined);
+  }
+
+  async sendText(text: string) {
+    if (this.status.phase !== 'idle') return;
+    this.update({ ...initial, phase: 'connecting', heard: text });
+    this.haltPlayback();
+    const generation = ++this.generation;
+    try {
+      await this.connect(generation);
+      if (generation !== this.generation) return;
+      this.update({ phase: 'thinking' });
+      this.dispatch({ type: 'text', text });
+      this.textTimer = window.setTimeout(() => {
+        this.shutdown('Gemini did not finish the command in time. Check the bench before trying again.');
+      }, 30_000);
+    } catch (error) {
+      if (generation === this.generation) this.shutdown(error instanceof Error ? error.message : genericError);
+    }
   }
 
   async start() {
@@ -206,6 +232,7 @@ class LiveVoice {
 
   shutdown(error = '', publish = true) {
     ++this.generation;
+    window.clearTimeout(this.textTimer);
     this.stopCapture();
     this.haltPlayback();
     const socket = this.socket;
@@ -234,5 +261,13 @@ export function useGeminiLive(tool: Tool) {
     setStatus(initial);
   }
 
-  return { ...status, toggle, close };
+  function preparePlayback() {
+    (client.current ??= new LiveVoice(setStatus, tool)).preparePlayback();
+  }
+
+  function sendText(text: string) {
+    return (client.current ??= new LiveVoice(setStatus, tool)).sendText(text);
+  }
+
+  return { ...status, toggle, close, preparePlayback, sendText };
 }

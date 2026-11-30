@@ -1,9 +1,11 @@
 import './labNavigation.css';
 
 const modes = [
-  { id: 'circuit', label: 'Circuit Bench', href: '/#bench' },
-  { id: 'chemistry', label: 'Chemistry Lab', href: '/src/chemistry/' },
-  { id: 'junior', label: 'Kids Lab', href: '/src/junior/' },
+  { id: 'lobby', label: 'Back to labs', href: '/' },
+  { id: 'circuit', label: 'Circuit Bench', href: '/circuit/' },
+  { id: 'chemistry', label: 'Chemistry Lab', href: '/chemistry/' },
+  { id: 'physics', label: 'Physics Lab', href: '/physics/' },
+  { id: 'junior', label: 'Kids Lab', href: '/junior/' },
 ];
 
 const navigation = document.getElementById('whatif-lab-nav');

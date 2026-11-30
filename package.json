@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:gateway": "vite build --mode gateway",
+    "build:service": "vite build --config services/vite.config.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

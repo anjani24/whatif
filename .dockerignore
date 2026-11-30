@@ -1,0 +1,8 @@
+.git
+node_modules
+dist*
+.env*
+docker-compose.override.yml
+.venv
+**/__pycache__
+.DS_Store

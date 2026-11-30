@@ -108,7 +108,7 @@ function BackShelves({ wood }: { wood: Texture | null }) {
       {[0.08, 0.92, 1.77, 2.62].map((y, row) => (
         <group key={y}>
           <Block at={[0, y, 0]} size={[3.51, 0.11, 0.7]} color="#b49a7e" map={wood} />
-          {[-1.18, -0.36, 0.48, 1.18].map((x, column) => {
+          {row < 2 && [-1.18, -0.36, 0.48, 1.18].map((x, column) => {
             const color = ['#4d6864', '#7d806c', '#4b606a', '#786757'][(column + row) % 4];
             const height = 0.29 + ((column * 7 + row * 3) % 6) * 0.044;
             return <Block key={x} at={[x, y + 0.063 + height / 2, -0.04]}
