@@ -5,7 +5,7 @@ import { editBench, endName, partName, sameEnd, terminalName, wireNumber, wireCo
 import { BATTERY_RANGE, RESISTOR_PRESETS, batteryVoltage, solveCircuit, type Part, type Reading } from './sandbox';
 import { useVoiceCommand } from './useVoiceCommand';
 import { useGeminiLive } from './useGeminiLive';
-import type { LabCommand, LabPageProps } from '../labs/contract';
+import type { LabPageProps } from '../labs/contract';
 import { applyLiveEdit, liveSnapshot } from './liveActions';
 import { currentText, flowDirection, voltageText } from './inspection';
 import { CHALLENGES, challengeToolAction, parseChallengeCommand, type ChallengeAction } from './challenges';
@@ -172,7 +172,7 @@ function MeterControls({ bench, display, dispatch }: {
   );
 }
 
-export function CircuitBench({ navigation: { wake, routeCommand, registerLabCommand }, Link }: LabPageProps) {
+export function CircuitBench({ navigation: { routeCommand }, Link }: LabPageProps) {
   const [state, setState] = useState(() => {
     try { return createBenchSession(readChallengeScores(localStorage.getItem(SCORE_STORAGE))); }
     catch { return createBenchSession(readChallengeScores(null)); }
@@ -181,7 +181,6 @@ export function CircuitBench({ navigation: { wake, routeCommand, registerLabComm
   const tutorTurn = useRef(false);
   const [input, setInput] = useState('');
   const [mode, setMode] = useState<'local' | 'live'>('local');
-  const [wakeBusyMessage, setWakeBusyMessage] = useState('');
   const { bench, transcript, message } = state;
   const { readings, shortedBatteries, voltageBetween } = useMemo(() => solveCircuit(bench.circuit), [bench.circuit]);
   const meterReading = readMeter(bench.meter, voltageBetween);
@@ -225,6 +224,10 @@ export function CircuitBench({ navigation: { wake, routeCommand, registerLabComm
     if (run || tutorTurn.current) {
       return { status: 'tutor_only', retryable: false, message: 'The student controls the challenge. Explain a concept or offer one conceptual hint. You cannot edit, grade, spend hints, or change challenges.' };
     }
+    if (name === 'navigate_lab' && args && typeof args === 'object' && 'destination' in args
+      && typeof args.destination === 'string' && routeCommand(`open ${args.destination}`)) {
+      return { status: 'ok', retryable: false, message: 'Opened the requested lab.' };
+    }
     if (name === 'challenge_control') {
       const action = challengeToolAction(args);
       if (!action || (action.type !== 'start' && action.type !== 'catalog')
@@ -240,7 +243,7 @@ export function CircuitBench({ navigation: { wake, routeCommand, registerLabComm
     latest.current = next;
     setState(next);
     return result.response;
-  }, [runChallengeAction]);
+  }, [routeCommand, runChallengeAction]);
 
   const runCommand = useCallback((raw: string, aloud = false, tutorIfUnknown = false) => {
     const text = raw.trim();
@@ -269,7 +272,7 @@ export function CircuitBench({ navigation: { wake, routeCommand, registerLabComm
     }
     return dispatch({ type: 'command', text }, tutorIfUnknown);
   }, [dispatch, routeCommand, runChallengeAction]);
-  const onLabSpeech = useRef<LabCommand>(() => {});
+  const onLabSpeech = useRef<(text: string) => void>(() => {});
   const voice = useVoiceCommand((text) => onLabSpeech.current(text));
   const live = useGeminiLive(handleLiveTool);
   const usingLive = mode === 'live';
@@ -283,34 +286,26 @@ export function CircuitBench({ navigation: { wake, routeCommand, registerLabComm
     const text = raw.trim();
     if (!text) return;
     if (!usingLive || parseChallengeCommand(text) || readCircuit.test(text)) {
-      setWakeBusyMessage('');
       runCommand(text, true);
       return;
     }
     if (latest.current.run && runCommand(text, true, true)) {
-      setWakeBusyMessage('');
       return;
     }
     if (liveBusy || (!browserMic && recording)) {
-      setWakeBusyMessage('Gemini is still working. Repeat the command when it’s ready.');
       return;
     }
-    setWakeBusyMessage('');
     const next = { ...latest.current, transcript: '', message: '' };
     latest.current = next;
     setState(next);
     tutorTurn.current = !!next.run;
     void live.sendText(text);
   };
-  useEffect(() => registerLabCommand((text) => onLabSpeech.current(text)), [registerLabCommand]);
-  const handsFree = wake.phase !== 'off';
 
   function changeMode(next: 'local' | 'live') {
     if (mode === next) return;
     if (voice.listening) voice.toggle();
     if (next === 'local') live.close();
-    else if (handsFree) live.preparePlayback();
-    setWakeBusyMessage('');
     setMode(next);
   }
 
@@ -453,31 +448,7 @@ export function CircuitBench({ navigation: { wake, routeCommand, registerLabComm
             <button type="button" aria-pressed={usingLive} onClick={() => changeMode('live')}>Gemini Live</button>
           </div>
           {usingLive && state.run && <p className="challenge-tutor-note">Gemini teaches. You make the changes.</p>}
-          <div className="wake-controls" data-phase={recording ? 'listening' : liveBusy && handsFree ? 'applying' : wake.phase}>
-            <span className="wake-wave" aria-hidden="true"><i /><i /><i /><i /><i /></span>
-            <div className="wake-status" role="status">
-              <strong>{wake.phase === 'off' ? 'Hands-free off'
-                : wake.phase === 'starting' ? 'Setting up hands-free…'
-                  : liveBusy ? state.run ? 'Asking tutor…' : 'Applying command…'
-                    : wake.phase === 'listening' ? 'Listening for your command…' : 'Waiting for “Hey WhatIf”'}</strong>
-              <small>{wake.notice || (handsFree
-                ? wakeBusyMessage || (usingLive
-                  ? state.run ? 'Direct commands stay on device. Tutor questions go to Gemini.'
-                    : 'Wake phrase stays on device. Command text goes to Gemini.'
-                  : 'Wake phrase and commands stay on device.')
-                : 'Say “Hey WhatIf” after enabling.')}</small>
-            </div>
-            <button type="button" className="wake-toggle" aria-pressed={handsFree}
-              disabled={!handsFree && (recording || liveBusy)}
-              onClick={() => {
-                setWakeBusyMessage('');
-                if (handsFree) wake.disable();
-                else {
-                  if (usingLive) live.preparePlayback();
-                  void wake.enable();
-                }
-              }}>{handsFree ? 'Turn mic off' : 'Enable hands-free'}</button>
-          </div>
+          {recording && <div className="speech-wave" aria-hidden="true"><i /><i /><i /><i /><i /></div>}
           <div className="voice-caption" role="status" aria-live="polite" aria-atomic="true">
             {usingLive && state.run && voice.listening ? (
               <><strong>Listening…</strong><small>{voice.voiceMessage || 'Name a specific bench action or ask the tutor a question.'}</small></>
@@ -486,12 +457,11 @@ export function CircuitBench({ navigation: { wake, routeCommand, registerLabComm
             ) : usingLive ? (
               <><strong>{live.phase === 'connecting' ? 'Connecting to Gemini…' : recording ? 'Listening live…'
                 : live.heard || (liveBusy ? 'Gemini is checking the bench…' : transcript || 'Ask Gemini about your circuit')}</strong>
-                <small>{live.error || live.reply || (recording ? 'Speak in English, Hindi or Hinglish. Press Stop when done.'
+                <small>{live.error || live.reply || (recording ? 'Speak in English, Hindi or Hinglish. The mic closes after a pause.'
                   : liveBusy ? 'Checking the latest parts and connections.'
                     : live.heard ? message || 'Ready for your next command.'
                       : state.run ? 'Try “Why might this branch have no current?”'
-                        : handsFree ? 'Try “Hey WhatIf, add a bulb.”'
-                        : 'Audio goes to Google when you press Speak. Cursor and typed controls still work.')}</small>
+                        : 'Tap Speak and say “Add a bulb.” Your speech is sent to Gemini after the mic closes.')}</small>
                 {!live.error && live.actionResult && <small className="live-action-result">Bench · {live.actionResult}</small>}</>
             ) : voice.listening
               ? <><strong>Listening…</strong><small>{voice.voiceMessage || 'Say what to add, connect, or view.'}</small></>
@@ -504,9 +474,10 @@ export function CircuitBench({ navigation: { wake, routeCommand, registerLabComm
 
           <form className="voice-command" onSubmit={submit}>
             <button type="button" className={recording ? 'mic-button recording' : 'mic-button'}
-              aria-label={recording ? 'Stop listening' : 'Speak a command'}
-              disabled={handsFree || liveBusy || (browserMic && !voice.supported)}
+              aria-label={recording || liveBusy ? 'Cancel speech' : 'Speak a command'}
+              disabled={browserMic && !voice.supported && !liveBusy}
               onClick={() => {
+                if (liveBusy) { live.close(); return; }
                 if (!browserMic) {
                   if (!recording) tutorTurn.current = false;
                   live.toggle();
@@ -517,7 +488,7 @@ export function CircuitBench({ navigation: { wake, routeCommand, registerLabComm
                 }
               }}>
               <span className="mic-icon" aria-hidden="true" />
-              {recording ? 'Stop' : 'Speak'}
+              {recording || liveBusy ? 'Cancel' : 'Speak'}
             </button>
             <label className="sr-only" htmlFor="bench-command">Bench command</label>
             <input id="bench-command" value={input} onChange={(event) => setInput(event.currentTarget.value)}

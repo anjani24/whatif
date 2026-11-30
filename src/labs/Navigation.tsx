@@ -1,13 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
-import { useHandsFree } from '../circuit/useHandsFree';
-import { afterWakePhrase } from '../circuit/wakePhrase';
 import { currentLab, labPaths, spokenDestination, type Destination } from './routes';
-import type { LabCommand, LabControls, LabLinkProps } from './contract';
+import type { LabControls, LabLinkProps, LabVoiceHandler } from './contract';
 
 type Navigation = LabControls & {
   destination: Destination;
   navigate: (destination: Destination) => void;
   voiceMessage: string;
+  labVoice: () => LabVoiceHandler | null;
 };
 
 const NavigationContext = createContext<Navigation | null>(null);
@@ -18,7 +17,7 @@ const labNames: Record<Destination, string> = {
 export function LabNavigation({ children }: { children: ReactNode }) {
   const [destination, setDestination] = useState(() => currentLab(location.pathname, location.hash));
   const [voiceMessage, setVoiceMessage] = useState('');
-  const labCommand = useRef<LabCommand | null>(null);
+  const activeVoice = useRef<{ destination: Destination; handler: LabVoiceHandler } | null>(null);
 
   const navigate = useCallback((next: Destination) => {
     const path = labPaths[next];
@@ -41,7 +40,7 @@ export function LabNavigation({ children }: { children: ReactNode }) {
   }, []);
 
   const routeCommand = useCallback((text: string) => {
-    const next = spokenDestination(afterWakePhrase(text) ?? text);
+    const next = spokenDestination(text);
     if (!next) return false;
     const alreadyThere = next === currentLab(location.pathname, location.hash);
     navigate(next);
@@ -49,21 +48,20 @@ export function LabNavigation({ children }: { children: ReactNode }) {
     return true;
   }, [navigate]);
 
-  const wake = useHandsFree((text) => {
-    if (routeCommand(text)) return;
-    if (labCommand.current) labCommand.current(text);
-    else setVoiceMessage('Say “Open Circuit Bench,” “Open Chemistry Lab,” “Open Physics Lab,” “Open Kids Lab,” or “Go home.”');
-  });
-
-  const registerLabCommand = useCallback((handler: LabCommand) => {
-    labCommand.current = handler;
+  const registerLabVoice = useCallback((handler: LabVoiceHandler) => {
+    const entry = { destination: currentLab(location.pathname, location.hash), handler };
+    activeVoice.current = entry;
     return () => {
-      if (labCommand.current === handler) labCommand.current = null;
+      if (activeVoice.current === entry) activeVoice.current = null;
     };
+  }, []);
+  const labVoice = useCallback(() => {
+    const entry = activeVoice.current;
+    return entry?.destination === currentLab(location.pathname, location.hash) ? entry.handler : null;
   }, []);
 
   return (
-    <NavigationContext.Provider value={{ destination, navigate, routeCommand, registerLabCommand, wake, voiceMessage }}>
+    <NavigationContext.Provider value={{ destination, navigate, routeCommand, registerLabVoice, labVoice, voiceMessage }}>
       {children}
     </NavigationContext.Provider>
   );

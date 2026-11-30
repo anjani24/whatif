@@ -1,12 +1,14 @@
 import { useReducer, useState } from 'react';
-import { emptySandbox, inputs, parseSandboxCommand, updateSandbox } from './sandbox';
+import { emptySandbox, inputs, parseSandboxCommand, shelf, updateSandbox } from './sandbox';
 import type { Input, Reagent } from './sandbox';
+import type { LabControls, LabOperation } from '../labs/contract';
+import { cleanVoice, useLabVoiceHandler } from '../labs/useLabVoiceHandler';
 import { formula, StarterScene } from './StarterScene';
 import { useLabNarration } from './useLabNarration';
 import '../circuit/circuit.css';
 import './chemistry.css';
 
-export function StarterBench({ openIndicator }: { openIndicator: () => void }) {
+export function StarterBench({ openIndicator, navigation }: { openIndicator: () => void; navigation?: LabControls }) {
   const [bench, dispatch] = useReducer(updateSandbox, emptySandbox);
   const narration = useLabNarration(bench.results);
   const [command, setCommand] = useState('');
@@ -21,6 +23,103 @@ export function StarterBench({ openIndicator }: { openIndicator: () => void }) {
     setHeld(undefined);
     dispatch({ type: 'reset' });
   }
+
+  function summary() {
+    const inventory = contents.length
+      ? contents.map(([id, count]) => `${formula(id)}: ${count}`).join(', ')
+      : 'the vessel is empty';
+    const condition = bench.condition ? ` Input: ${bench.condition}.` : ' No input is active.';
+    return `Starter bench: ${inventory}.${condition} ${bench.results.map(({ observation }) => observation).join(' ')}`;
+  }
+
+  function apply({ action, target }: LabOperation) {
+    const option = target?.trim().toLowerCase();
+    if (action === 'experiment' || action === 'move') {
+      if (option === 'indicator' || option === 'ph indicator' || option === 'starter' || option === 'starter bench') {
+        const toIndicator = option === 'indicator' || option === 'ph indicator';
+        if (toIndicator) openIndicator();
+        return `Opened the ${toIndicator ? 'pH indicator' : 'starter'} experiment.`;
+      }
+      return undefined;
+    }
+    if (action === 'read' || action === 'look') return summary();
+    if (action === 'voice_guide') {
+      if (option && !['on', 'off', 'toggle'].includes(option)) return undefined;
+      const enabled = option === 'on' ? true : option === 'off' ? false : !narration.enabled;
+      if (enabled && !narration.ready) return 'No local speech voice is available; experiment results remain visible.';
+      narration.setEnabled(enabled);
+      return `Voice guide ${enabled ? 'on' : 'off'}.`;
+    }
+    if (action === 'hold') {
+      if (!target) return undefined;
+      const candidate = target.trim().toLowerCase();
+      const reagent = (Object.keys(shelf) as Reagent[]).find((id) =>
+        id.toLowerCase() === candidate || shelf[id].toLowerCase() === candidate);
+      if (!reagent) return undefined;
+      setHeld(reagent);
+      return `Picked up ${shelf[reagent]}. Say deposit to add it to the vessel.`;
+    }
+    if (action === 'deposit') {
+      if (!held) return 'Pick up a reagent before depositing it.';
+      addReagent(held);
+      setHeld(undefined);
+      return `Added ${shelf[held]} to the vessel.`;
+    }
+    if (action === 'reset') {
+      resetBench();
+      return 'Starter bench reset.';
+    }
+    if (action === 'switch') {
+      if (option && !['on', 'off', 'toggle'].includes(option)) return undefined;
+      if (option && option !== 'toggle') {
+        if (bench.switchOn === (option === 'on')) return `The switch is already ${option}.`;
+        const next = updateSandbox(bench, { type: 'switch' });
+        dispatch({ type: 'switch' });
+        return next.results[0]?.observation ?? `Switch turned ${option}.`;
+      }
+    }
+
+    const inputCommand = action === 'input' && option ? option
+      : action === 'link' && option ? `link switch to ${option}`
+        : action === 'switch' ? 'toggle switch'
+          : action === 'add_reagent' && target ? `add ${target}` : undefined;
+    if (!inputCommand) return undefined;
+    const parsed = parseSandboxCommand(inputCommand);
+    if (!parsed) return undefined;
+    const next = updateSandbox(bench, parsed);
+    dispatch(parsed);
+    return next.results[0]?.observation ?? 'Bench updated.';
+  }
+
+  function handleVoiceCommand(raw: string) {
+    const text = cleanVoice(raw);
+    if (/^(?:open|switch to|move to) (?:the )?(?:p h indicator|ph indicator|indicator experiment)$/.test(text)) {
+      return apply({ action: 'experiment', target: 'indicator' });
+    }
+    if (/^(?:open|switch to|move to) (?:the )?(?:starter bench|starter experiment)$/.test(text)) {
+      return 'You are already at the starter bench.';
+    }
+    if (/^(?:turn|switch) (?:the )?voice guide (on|off)$/.test(text)) return apply({ action: 'voice_guide', target: text.endsWith('on') ? 'on' : 'off' });
+    if (/^(?:turn|switch) (?:the )?bench switch (on|off)$/.test(text)) return apply({ action: 'switch', target: text.endsWith('on') ? 'on' : 'off' });
+    if (/^(?:pick up|hold) (.+)$/.test(text)) return apply({ action: 'hold', target: text.replace(/^(?:pick up|hold) /, '') });
+    if (/^(?:deposit|add it)$/.test(text)) return apply({ action: 'deposit' });
+    if (text === 'toggle switch' || text === 'reset') {
+      return apply({ action: text === 'reset' ? 'reset' : 'switch' });
+    }
+    if (/^(?:read|look at) (?:the )?(?:bench|results|vessel)$/.test(text)) return summary();
+    const parsed = parseSandboxCommand(text);
+    if (!parsed) return undefined;
+    const next = updateSandbox(bench, parsed);
+    dispatch(parsed);
+    return next.results[0]?.observation ?? 'Bench updated.';
+  }
+
+  useLabVoiceHandler(navigation, {
+    inspect: () => ({ experiment: 'starter', contents: bench.contents, condition: bench.condition,
+      switchOn: bench.switchOn, linkedInput: bench.link, held, voiceGuide: narration.enabled, results: bench.results }),
+    command: handleVoiceCommand,
+    apply,
+  });
 
   return (
     <main className="circuit-game chem-lab chem-sandbox">

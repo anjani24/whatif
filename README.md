@@ -111,9 +111,13 @@ export GOOGLE_CLOUD_PROJECT="your-project-id"
 uvicorn server.live:app --host 127.0.0.1 --port 8000 --ws-max-size 65536
 ```
 
-Keep Vite running on port 3000. Choose **Gemini Live**, press **Speak**, and press
-**Stop** after the command. In this mode, mic audio is sent to Google. If the gateway
-is unavailable, choose **Basic voice** or use the typed and cursor controls.
+Keep Vite running on port 3000. Choose **Gemini Live** in the speech panel on the
+lobby, Physics, Chemistry, or Kids page; Circuit Bench has its own Gemini Live
+controls. Press **Speak**, then pause when you finish. Try “Open the pH indicator,”
+“Add oxygen with nitrogen,” “Open the counting station,” or “Read my stars.” Gemini
+can inspect and control supported actions in each lab. In this mode, mic audio is
+sent to Google. If the gateway is unavailable, choose **Basic voice** or use the
+typed and cursor controls.
 When hands-free is enabled in Gemini Live, only the command text after the wake
 phrase is sent to the gateway. Hands-free uses the browser's English speech pack.
 The gateway defaults to `us-central1` and `gemini-3.8-live`; see `.env.example`

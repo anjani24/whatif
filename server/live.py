@@ -95,9 +95,47 @@ simulator snapshot. Do not invent electrical results.
 """
 
 
-def tool_config():
+LAB_ACTIONS = {
+    "lobby": [],
+    "physics": ["launch", "pause", "resume", "reset", "speed", "angle", "ball", "rate", "view", "read", "exit_vr"],
+    "chemistry": ["experiment", "add_sample", "test_sample", "indicator", "add_reagent", "input", "link",
+                  "switch", "voice_guide", "reset", "read", "look", "move", "hold", "deposit"],
+    "junior": ["station", "play", "clear", "sound", "sticker", "read"],
+}
+LAB_DESTINATIONS = ["lobby", "circuit", "physics", "chemistry", "junior"]
+
+
+def tool_config(lab=None):
     def field(kind, **kwargs):
         return types.Schema(type=kind, **kwargs)
+
+    navigate = types.FunctionDeclaration(
+        name="navigate_lab", description="Open an explicitly requested WhatIf lab. Lobby means go home.",
+        behavior=types.Behavior.BLOCKING,
+        parameters=field("OBJECT", required=["destination"], properties={
+            "destination": field("STRING", enum=LAB_DESTINATIONS),
+        }),
+    )
+    if lab in LAB_ACTIONS:
+        declarations = [
+            types.FunctionDeclaration(name="inspect_lab", description="Read the current lab, its settings, and available controls.",
+                                      behavior=types.Behavior.BLOCKING),
+            navigate,
+        ]
+        if LAB_ACTIONS[lab]:
+            declarations.append(types.FunctionDeclaration(
+                name="control_lab", description=(
+                    "Apply one student-requested action. Inspect first and use the listed values and control names. "
+                    "Use target for a name or an on/off state, and value for a number. Read requests do not edit."
+                ),
+                behavior=types.Behavior.BLOCKING,
+                parameters=field("OBJECT", required=["action"], properties={
+                    "action": field("STRING", enum=LAB_ACTIONS[lab]),
+                    "target": field("STRING", description="Existing control, item, sample, direction, or on/off state."),
+                    "value": field("NUMBER", description="Numeric setting only when the action uses a number."),
+                }),
+            ))
+        return [types.Tool(function_declarations=declarations)]
 
     action = field("OBJECT", required=["op"], properties={
         "op": field("STRING", enum=["add", "attach", "detach", "set_switch", "view",
@@ -144,24 +182,34 @@ def tool_config():
                 "actions": field("ARRAY", items=action, min_items=1, max_items=MAX_BENCH_ACTIONS),
             }),
         ),
+        *([navigate] if lab == "circuit" else []),
     ])]
 
 
 @asynccontextmanager
-async def open_session(project: str) -> AsyncIterator:
+async def open_session(project: str, lab=None) -> AsyncIterator:
     client = genai.Client(
         vertexai=True, project=project, location=os.getenv("GOOGLE_CLOUD_LOCATION", "us-central1"),
     )
     model = os.getenv("WHATIF_GEMINI_MODEL", "gemini-3.8-live")
     config = types.LiveConnectConfig(
         response_modalities=["AUDIO"],
-        system_instruction=INSTRUCTIONS,
+        system_instruction=(
+            f"You are WhatIf's voice guide in the {lab} lab. Understand English, Hindi and Hinglish and reply in the "
+            "student's language. For a lab action call inspect_lab first; then use control_lab with supported actions "
+            "and values, or navigate_lab for an explicitly requested destination. Wait for each tool response. "
+            "Act only on explicit requests and do not infer or perform extra steps. Describe actual simulator results only. "
+            "All experiments are virtual. In Kids Lab, stars come from playing the stations and cannot be awarded directly."
+            if lab in LAB_ACTIONS else INSTRUCTIONS + (
+                "\nUse navigate_lab only for a requested lab change in free play." if lab == "circuit" else ""
+            )
+        ),
         input_audio_transcription=types.AudioTranscriptionConfig(),
         output_audio_transcription=types.AudioTranscriptionConfig(),
         realtime_input_config=types.RealtimeInputConfig(
             automatic_activity_detection=types.AutomaticActivityDetection(disabled=True),
         ),
-        tools=tool_config(),
+        tools=tool_config(lab),
     )
     async with client.aio as api:
         async with api.live.connect(model=model, config=config) as session:
@@ -179,11 +227,12 @@ class ProtocolError(Exception):
     pass
 
 
-async def relay(socket: WebSocket, session):
+async def relay(socket: WebSocket, session, lab=None):
     pending: dict[str, str] = {}
     send_lock = asyncio.Lock()
     turn = "idle"
     audio_bytes = 0
+    allowed_tools = {item.name for tool in tool_config(lab) for item in tool.function_declarations}
 
     async def from_browser():
         nonlocal turn, audio_bytes
@@ -228,7 +277,7 @@ async def relay(socket: WebSocket, session):
                     raise ProtocolError("Invalid spoken command text.")
                 turn = "waiting"
                 async with send_lock:
-                    # Wake commands are user input, not seeded conversation history.
+                    # Transcribed commands are user input, not seeded conversation history.
                     # Mark the turn explicitly because this session disables automatic activity detection.
                     await session.send_realtime_input(activity_start=types.ActivityStart())
                     await session.send_realtime_input(text=text.strip())
@@ -259,7 +308,7 @@ async def relay(socket: WebSocket, session):
                     for call in msg.tool_call.function_calls or []:
                         if not call.id or not call.name:
                             raise ProtocolError("Gemini returned a tool call without an ID or name.")
-                        if turn != "waiting" or call.name not in {"inspect_bench", "edit_bench", "challenge_control"}:
+                        if turn != "waiting" or call.name not in allowed_tools:
                             async with send_lock:
                                 await session.send_tool_response(function_responses=[types.FunctionResponse(
                                     id=call.id, name=call.name,
@@ -301,6 +350,10 @@ async def live_voice(socket: WebSocket):
         await socket.close(code=1008)
         return
     await socket.accept()
+    lab = socket.query_params.get("lab")
+    if lab is not None and lab not in LAB_DESTINATIONS:
+        await socket.close(code=1008)
+        return
     project = os.getenv("GOOGLE_CLOUD_PROJECT", "").strip()
     if not project:
         await socket.send_json({"type": "error", "message": live_status()["message"]})
@@ -312,9 +365,9 @@ async def live_voice(socket: WebSocket):
         return
     try:
         async with MAX_SESSIONS, asyncio.timeout(180):
-            async with open_session(project) as session:
+            async with (open_session(project, lab) if lab is not None else open_session(project)) as session:
                 await socket.send_json({"type": "ready"})
-                await relay(socket, session)
+                await relay(socket, session, lab)
     except WebSocketDisconnect:
         return
     except TimeoutError:

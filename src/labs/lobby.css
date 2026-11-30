@@ -145,6 +145,10 @@
 .lab-voice .lab-voice-toggle[aria-pressed='true'] { color: #d6f8e7; background: #243e42; border-color: #7ac5ab; }
 .lab-voice .lab-voice-speak { background: #1c2c44; color: #e4ecf8; }
 .lab-voice button:disabled { opacity: 0.55; cursor: default; }
+.lab-voice-modes { display: flex; gap: 0.3rem; }
+.lab-voice-modes button { font-size: 0.85rem; padding-inline: 0.5rem; }
+.lab-voice-modes [aria-pressed='true'] { color: #162e27; background: #ace6cc; }
+.lab-voice-network { flex-basis: 100%; padding-inline: 0.48rem; color: #d5e1e9; }
 .lab-voice-type { flex-basis: 100%; padding-inline: 0.48rem; color: #c5d4e5; font-size: 0.89rem; }
 .lab-voice-type summary { width: fit-content; cursor: pointer; }
 .lab-voice-type form { display: flex; align-items: stretch; flex-wrap: wrap; gap: 0.55rem; margin-top: 0.5rem; }

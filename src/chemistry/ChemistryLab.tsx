@@ -3,6 +3,8 @@ import { Component, Suspense, useReducer, useState } from 'react';
 import type { CSSProperties, FormEvent, ReactNode } from 'react';
 import { initialBench, parseCommand, reduceBench, sampleIds, samples } from './experiment';
 import type { Action, Sample } from './experiment';
+import type { LabControls, LabOperation } from '../labs/contract';
+import { cleanVoice, useLabVoiceHandler } from '../labs/useLabVoiceHandler';
 import '../circuit/circuit.css';
 import './chemistry.css';
 
@@ -47,7 +49,7 @@ function LabScene() {
   );
 }
 
-export function ChemistryLab({ openStarter }: { openStarter: () => void }) {
+export function ChemistryLab({ openStarter, navigation }: { openStarter: () => void; navigation?: LabControls }) {
   const [bench, dispatch] = useReducer(reduceBench, initialBench);
   const [indicatorSelected, setIndicatorSelected] = useState(false);
   const [command, setCommand] = useState('');
@@ -57,6 +59,85 @@ export function ChemistryLab({ openStarter }: { openStarter: () => void }) {
     dispatch(action);
     if (action?.type === 'test' || action?.type === 'reset') setIndicatorSelected(false);
   }
+
+  function summary() {
+    const readings = presentSamples.map((sample) => {
+      const { name, ph, classification } = samples[sample];
+      return `${name}: ${bench.cups[sample] === 'tested' ? `pH ${ph}, ${classification.toLowerCase()}` : 'not tested'}.`;
+    });
+    return `pH indicator experiment. ${readings.length ? readings.join(' ') : 'No samples are on the bench.'} Indicator ${indicatorSelected ? 'selected' : 'not selected'}.`;
+  }
+
+  function apply({ action, target }: LabOperation) {
+    const option = target?.trim().toLowerCase();
+    if (action === 'experiment' || action === 'move') {
+      if (option === 'starter' || option === 'starter bench') {
+        openStarter();
+        return 'Opened the starter bench.';
+      }
+      if (option === 'indicator' || option === 'ph indicator') return 'The pH indicator experiment is already open.';
+      return undefined;
+    }
+    if (action === 'read' || action === 'look') return summary();
+    if (action === 'reset') {
+      const next = reduceBench(bench, { type: 'reset' });
+      act({ type: 'reset' });
+      return next.message;
+    }
+    if (action === 'indicator') {
+      if (option && !['on', 'off', 'toggle'].includes(option)) return undefined;
+      const next = option === 'on' ? true : option === 'off' ? false : !indicatorSelected;
+      if (next && !presentSamples.some((sample) => bench.cups[sample] === 'untested')) {
+        return 'Add an untested sample before selecting the indicator.';
+      }
+      setIndicatorSelected(next);
+      return `Universal indicator ${next ? 'selected' : 'put away'}.`;
+    }
+    if ((action === 'add_sample' || action === 'test_sample') && target) {
+      const sample = sampleIds.find((candidate) => candidate === option);
+      if (!sample) return undefined;
+      if (action === 'test_sample' && !indicatorSelected) return 'Select the universal indicator before testing a sample.';
+      const next = reduceBench(bench, { type: action === 'add_sample' ? 'add' : 'test', sample });
+      act({ type: action === 'add_sample' ? 'add' : 'test', sample });
+      return next.message;
+    }
+    return undefined;
+  }
+
+  function runVoiceCommand(raw: string) {
+    const text = cleanVoice(raw);
+    if (/^(?:open|switch to|move to) (?:the )?starter(?: bench)?$/.test(text)) {
+      return apply({ action: 'experiment', target: 'starter' });
+    }
+    if (/^(?:open|switch to|move to) (?:the )?(?:p h|ph) indicator(?: experiment)?$/.test(text)) {
+      return 'The pH indicator experiment is already open.';
+    }
+    if (/^(?:select|use|apply) (?:the )?(?:universal )?indicator$/.test(text)) return apply({ action: 'indicator', target: 'on' });
+    if (/^(?:put away|deselect) (?:the )?(?:universal )?indicator$/.test(text)) return apply({ action: 'indicator', target: 'off' });
+    if (/^(?:read|look at) (?:the )?(?:results|bench|samples)$/.test(text)) return summary();
+    const parsed = parseCommand(text);
+    if (parsed) {
+      const next = reduceBench(bench, parsed);
+      act(parsed);
+      return next.message;
+    }
+    const test = /^(?:test|check) (.+)$/.exec(text);
+    if (test) {
+      const sample = sampleIds.find((candidate) => candidate === test[1]);
+      if (sample) {
+        const next = reduceBench(bench, { type: 'test', sample });
+        act({ type: 'test', sample });
+        return next.message;
+      }
+    }
+    return undefined;
+  }
+
+  useLabVoiceHandler(navigation, {
+    inspect: () => ({ experiment: 'pH indicator', cups: bench.cups, indicatorSelected, samples }),
+    command: runVoiceCommand,
+    apply,
+  });
 
   function submitCommand(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

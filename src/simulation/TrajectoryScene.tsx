@@ -191,14 +191,15 @@ class SceneBoundary extends Component<{ children: ReactNode }, { failed: boolean
   }
 }
 
-export function TrajectoryScene({ worlds, ball, time, onVRSession, onReplay }: {
+export function TrajectoryScene({ worlds, ball, time, onVRSession, onReplay, view, onView }: {
   worlds: WorldResult[];
   ball: BallId;
   time: number;
   onVRSession: (session: XRSession | null) => void;
   onReplay: () => void;
+  view: View;
+  onView: (view: View) => void;
 }) {
-  const [view, setView] = useState<View>('terrain');
   const [rendererReady, setRendererReady] = useState(false);
   const [contextLost, setContextLost] = useState(false);
   const [vrSupported, setVRSupported] = useState(false);
@@ -260,9 +261,9 @@ export function TrajectoryScene({ worlds, ball, time, onVRSession, onReplay }: {
       <div className="view-toolbar">
         <div className="view-options" role="group" aria-label="Camera view">
           <button type="button" aria-pressed={view === 'terrain'}
-            onClick={() => setView('terrain')}>Terrain view</button>
+            onClick={() => onView('terrain')}>Terrain view</button>
           <button type="button" aria-pressed={view === 'side'}
-            onClick={() => setView('side')}>Side view</button>
+            onClick={() => onView('side')}>Side view</button>
         </div>
         <div className="vr-option">
           <span id="vr-hint">

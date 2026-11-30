@@ -10,6 +10,8 @@ export type BrowserRecognition = {
   onresult: ((event: { resultIndex: number; results: ArrayLike<Transcript> }) => void) | null;
   onerror: ((event: { error: string }) => void) | null;
   onend: (() => void) | null;
+  onspeechend?: (() => void) | null;
+  stop?: () => void;
   start: () => void;
   abort: () => void;
 };
@@ -45,7 +47,7 @@ export function useVoiceCommand(onCommand: (transcript: string) => void) {
   useEffect(() => () => {
     const recognition = recognitionRef.current;
     if (!recognition) return;
-    recognition.onend = recognition.onerror = recognition.onresult = null;
+    recognition.onend = recognition.onerror = recognition.onresult = recognition.onspeechend = null;
     recognition.abort();
     recognitionRef.current = null;
   }, []);
@@ -64,6 +66,9 @@ export function useVoiceCommand(onCommand: (transcript: string) => void) {
     recognition.lang = 'en-IN';
     recognition.continuous = false;
     recognition.interimResults = true;
+    recognition.onspeechend = () => {
+      try { recognition.stop?.(); } catch { /* The browser may already be ending the turn. */ }
+    };
     recognition.onresult = ({ resultIndex, results }) => {
       const result = results[resultIndex];
       const transcript = result?.[0]?.transcript.trim();
