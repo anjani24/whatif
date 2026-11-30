@@ -1,0 +1,176 @@
+.chem-lab { display: grid; grid-template-rows: auto auto 1fr auto; }
+.chem-lab :is(button, input) { font: inherit; }
+.chem-lab button { color: inherit; padding-inline: 0.65rem; }
+.chem-lab button:enabled { cursor: pointer; }
+.chem-scene { pointer-events: none; }
+
+.chem-shelf { margin-inline: clamp(1rem, 2.7vw, 2rem); }
+.chem-shelf h2, .chem-bench h2 { margin: 0 0 0.4rem; font-size: 0.9rem; font-weight: 650; }
+.chem-bottles { display: flex; align-items: center; flex-wrap: wrap; gap: 0.28rem; }
+.chem-lab .chem-bottles button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.36rem;
+  background: #162b30e8;
+  border-color: #9ac8bb6b;
+  font-size: 0.85rem;
+  min-height: 2.25rem;
+}
+.chem-lab .chem-bottles button:enabled:hover { background: #315a57; }
+.chem-lab .chem-bottles button[aria-pressed='true'] {
+  color: #143831;
+  background: var(--circuit-accent);
+  border-color: var(--circuit-accent);
+}
+.chem-lab .chem-bottles .bench-reset { border-color: #dda57585; color: #ffe0c7; }
+.chem-bottles button:disabled { opacity: 0.62; }
+.chem-bottle {
+  display: inline-block;
+  position: relative;
+  width: 0.62rem;
+  height: 0.76rem;
+  margin-top: 0.16rem;
+  border-radius: 0.16rem 0.16rem 0.1rem 0.1rem;
+  box-shadow: inset 0.13rem 0 #fff4;
+}
+.chem-bottle::before {
+  content: '';
+  position: absolute;
+  inset: -0.2rem 0.13rem auto;
+  height: 0.23rem;
+  border-radius: 0.06rem;
+  background: #d5ded9;
+}
+.chem-indicator { background: #ae87b5; }
+
+.chem-bench {
+  align-self: end;
+  text-align: center;
+  margin: 2rem auto clamp(1rem, 5vh, 3rem);
+  width: min(calc(100% - 2rem), 35rem);
+}
+.chem-bench h2 { display: inline-block; padding: 0.3rem 0.58rem; border-radius: 0.4rem; background: #16272de8; }
+.chem-empty { color: #e1eae7; margin: 0.25rem 0 0; text-shadow: 0 1px 4px #101a20; }
+.chem-cups {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.3rem;
+  margin: 0.45rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+.chem-cup { grid-column: var(--cup-slot); min-width: 0; overflow-wrap: anywhere; }
+.chem-cup strong, .chem-reading { display: block; }
+.chem-cup strong {
+  padding: 0.2rem;
+  border-radius: 0.35rem 0.35rem 0 0;
+  background: #17282df2;
+  font-size: 0.82rem;
+}
+.chem-reading {
+  padding: 0 0.2rem 0.28rem;
+  border-radius: 0 0 0.35rem 0.35rem;
+  background: #17282df2;
+  color: #d4e8e0;
+  font-size: 0.78rem;
+}
+.chem-lab .chem-cup-button { background: transparent; padding: 0.34rem; margin-bottom: 0.25rem; }
+.chem-lab .chem-cup-button:enabled { border-color: var(--circuit-accent); }
+.chem-lab .chem-cup-button:enabled:hover { background: #315d58; }
+.chem-glass {
+  display: flex;
+  align-items: flex-end;
+  width: clamp(2.3rem, 10vw, 3.5rem);
+  height: 4rem;
+  border: 2px solid #e3eee4;
+  border-radius: 0.2rem 0.2rem 0.7rem 0.7rem;
+  background: #dceae229;
+  box-shadow: 0.1rem 0.4rem 0.65rem #121e22a0;
+  overflow: hidden;
+}
+.chem-liquid { width: 100%; height: 52%; box-shadow: inset 0 0.2rem #ffffff50; }
+.chem-lab .chem-hud { margin-top: 0; }
+.chem-lab .chem-command { grid-template-columns: minmax(0, 1fr) auto; }
+.chem-lab.chem-sandbox {
+  grid-template-columns: minmax(0, 1fr);
+  background: radial-gradient(ellipse at 50% 46%, #405b5b, #26383c 66%);
+}
+.chem-formula { color: var(--circuit-accent); font-weight: 700; }
+.chem-vessel-panel {
+  align-self: center;
+  width: min(44rem, calc(100% - 2rem));
+  margin: 1.5rem auto;
+  padding: 1rem;
+  box-sizing: border-box;
+  background: #15282cde;
+  border: 1px solid #c2e9da45;
+  border-radius: 0.85rem;
+}
+.chem-vessel-panel h2 { margin: 0; font-size: 1.1rem; }
+.chem-vessel-panel p { margin: 0.4rem 0; }
+.chem-vessel-panel .circuit-inventory { justify-content: start; }
+.chem-inputs { margin-top: 0.65rem; text-transform: capitalize; }
+.chem-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem; margin-top: 0.65rem; }
+.chem-switch :is(select, button) { background: #233c42; color: inherit; padding: 0.35rem; border-radius: 0.4rem; }
+.chem-switch button:disabled { opacity: 0.6; }
+.chem-results { display: grid; gap: 0.65rem; margin-bottom: 0.65rem; }
+.chem-results p { margin: 0.22rem 0; }
+.chem-results small { color: #ffdfb7; }
+
+.chem-workshop {
+  position: relative;
+  height: clamp(20rem, 42vh, 28rem);
+  overflow: hidden;
+  border: 1px solid #c2e9da45;
+  border-radius: 0.8rem;
+  background: #23383b;
+}
+.chem-sandbox .chem-vessel-panel { margin-block: 0.65rem; }
+.chem-lab .chem-bottle-tag {
+  position: absolute;
+  visibility: hidden;
+  transform: translate(-50%, -50%);
+  min-height: 1.3rem;
+  padding: 0.12rem 0.36rem;
+  font-size: 0.72rem;
+  line-height: 1;
+  white-space: nowrap;
+  border-radius: 0.3rem;
+  border-color: #a3d7cb87;
+  background: #16272df2;
+  color: #eefcf6;
+}
+.chem-lab .chem-bottle-tag:hover, .chem-lab .chem-bottle-tag:focus-visible {
+  background: #315d58;
+}
+.chem-lab .chem-bottle-tag[data-held] {
+  background: #315d58;
+  border-color: var(--circuit-accent);
+  color: var(--circuit-accent);
+}
+.chem-scene-fallback { padding: 0.65rem; }
+.chem-workshop canvas { touch-action: none; cursor: grab; }
+.chem-workshop canvas:active { cursor: grabbing; }
+.chem-workshop canvas:focus-visible { outline: 2px solid var(--circuit-accent); outline-offset: -3px; }
+.chem-player-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin-top: 0.4rem;
+  font-size: 0.8rem;
+  color: #c5ded7;
+}
+.chem-lab .chem-player-controls button { min-height: 1.85rem; background: #21393f; }
+.chem-lab .chem-player-controls button:disabled { opacity: 0.55; }
+.chem-hand-controls p { margin: 0; }
+.chem-hand-actions { display: flex; flex-wrap: wrap; gap: 0.35rem; }
+.chem-lab .chem-hand-actions button:active { background: #315d58; }
+.chem-touch-move { display: none; }
+@media (pointer: coarse), (max-width: 44rem) {
+  .chem-touch-move { display: flex; gap: 0.25rem; touch-action: none; }
+}
+@media (max-width: 44rem) {
+  .chem-workshop { height: 26rem; }
+}

@@ -3,6 +3,11 @@ import { defineConfig } from 'vite';
 
 export default defineConfig({
   plugins: [react()],
+  build: {
+    rolldownOptions: {
+      input: ['index.html', 'src/chemistry/index.html', 'src/junior/index.html'],
+    },
+  },
   server: {
     port: 3000,
     strictPort: true,
