@@ -57,7 +57,8 @@ export function useJuniorAudio() {
     if (context.current) void context.current.close().catch(() => undefined);
   }, []);
 
-  return { soundOn, toggle, say, stopSpeaking, chime: () => play([523.25, 659.25, 783.99]), pop: () => play([440, 587.33]) };
+  return { soundOn, toggle, say, stopSpeaking, play, chime: () => play([523.25, 659.25, 783.99]), pop: () => play([440, 587.33]) };
 }
 
 export type JuniorAudio = ReturnType<typeof useJuniorAudio>;
+

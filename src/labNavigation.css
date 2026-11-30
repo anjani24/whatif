@@ -36,3 +36,9 @@ body:has(> #whatif-lab-nav + #root > .circuit-game) {
 }
 #whatif-lab-nav + #root:has(> .circuit-game) { display: flex; flex-direction: column; flex: 1; }
 #whatif-lab-nav + #root > .circuit-game { flex: 1; min-height: 0; }
+#whatif-lab-nav[data-mode='junior'] a[aria-label] { touch-action: manipulation; user-select: none; }
+#whatif-lab-nav[data-mode='junior'] a[data-holding] {
+  background: linear-gradient(#ffcf57, #ffcf57) left / 0% 100% no-repeat, #ffe7a6;
+  animation: junior-parent-hold 2s linear forwards;
+}
+@keyframes junior-parent-hold { to { background-size: 100% 100%; } }

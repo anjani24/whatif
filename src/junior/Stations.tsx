@@ -17,7 +17,7 @@ function Dots({ amount }: { amount: number }) {
   );
 }
 
-export function CountingBench({ audio }: { audio: JuniorAudio }) {
+export function CountingBench({ audio, reward: earnStar }: { audio: JuniorAudio; reward: () => void }) {
   const [items, setItems] = useState<(typeof toys)[number][]>([]);
   const [balance, setBalance] = useState(false);
   const [challenge, setChallenge] = useState(0);
@@ -41,7 +41,7 @@ export function CountingBench({ audio }: { audio: JuniorAudio }) {
     setItems([...items, toy]);
     if ((balance && next === target) || (!balance && next === 10)) {
       audio.say(balance ? `${numbers[next]}! You balanced it!` : 'Ten! You counted all ten. Great job!');
-      audio.chime();
+      audio.chime(); earnStar();
       setReward(reward + 1);
     } else {
       audio.say(numbers[next]);
@@ -113,7 +113,7 @@ export function CountingBench({ audio }: { audio: JuniorAudio }) {
             {!!count && <button type="button" onClick={() => {
               setItems(items.slice(0, -1));
               audio.say(balance && count - 1 === target ? `${numbers[target]}. You balanced it!` : numbers[count - 1]);
-              if (balance && count - 1 === target) { audio.chime(); setReward(reward + 1); }
+              if (balance && count - 1 === target) { audio.chime(); earnStar(); setReward(reward + 1); }
             }}>Take one away</button>}
             {balanced && <button type="button" onClick={nextChallenge}>Next target →</button>}
           </div>
@@ -123,7 +123,7 @@ export function CountingBench({ audio }: { audio: JuniorAudio }) {
   );
 }
 
-export function AlphabetToyBox({ audio }: { audio: JuniorAudio }) {
+export function AlphabetToyBox({ audio, reward: earnStar }: { audio: JuniorAudio; reward: () => void }) {
   const [matched, setMatched] = useState<(typeof alphabet)[number]>();
   const [turn, setTurn] = useState(0);
   const [bounce, setBounce] = useState(0);
@@ -134,7 +134,7 @@ export function AlphabetToyBox({ audio }: { audio: JuniorAudio }) {
     setMatched(entry);
     setTurn(turn + 1);
     audio.say(`Letter ${letter}. ${sound}, ${sound}, ${word}. Great match!`);
-    audio.chime();
+    audio.chime(); earnStar();
   }
 
   return (
@@ -172,7 +172,7 @@ export function AlphabetToyBox({ audio }: { audio: JuniorAudio }) {
   );
 }
 
-export function ColorBowl({ audio }: { audio: JuniorAudio }) {
+export function ColorBowl({ audio, reward: earnStar }: { audio: JuniorAudio; reward: () => void }) {
   const [first, setFirst] = useState<Paint>();
   const [second, setSecond] = useState<Paint>();
   const [turn, setTurn] = useState(0);
@@ -188,7 +188,7 @@ export function ColorBowl({ audio }: { audio: JuniorAudio }) {
       audio.say(`${color}. Pick one more color.`);
       return;
     }
-    setSecond(color);
+    setSecond(color); earnStar();
     audio.say(`${color}. ${first} and ${color} make ${mixPaint(first, color).name}!`);
   }
 
